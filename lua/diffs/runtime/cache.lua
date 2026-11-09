@@ -10,160 +10,22 @@ local M = {}
 ---@field highlighted table<integer, true>
 ---@field pending_clear boolean
 ---@field warned_max_lines boolean
----@field line_count integer
----@field byte_count integer
 
 ---@class diffs.Cache
 ---@field ns integer
 ---@field get_config fun(): diffs.Config
+---@field get_attachment? fun(bufnr: integer): diffs.Attachment?
 ---@field hunk_cache table<integer, diffs.HunkCacheEntry>
----@field ft_retry_pending table<integer, boolean>
----@field syntax_jobs table<integer, integer>
+---@field ft_retry_pending table<integer, table>
+---@field syntax_jobs table<integer, table>
 
 ---@class diffs.CacheOpts
 ---@field ns integer
 ---@field get_config fun(): diffs.Config
+---@field get_attachment? fun(bufnr: integer): diffs.Attachment?
 
 local Cache = {}
 Cache.__index = Cache
-
----@param path string
----@return string[]?
-local function read_file_lines(path)
-  if vim.fn.isdirectory(path) == 1 then
-    return nil
-  end
-  local f = io.open(path, 'r')
-  if not f then
-    return nil
-  end
-  local lines = {}
-  for line in f:lines() do
-    lines[#lines + 1] = line
-  end
-  f:close()
-  return lines
-end
-
----@param hunks diffs.Hunk[]
----@param max_lines integer
-function M.compute_hunk_context(hunks, max_lines)
-  ---@type table<string, string[]|false>
-  local file_cache = {}
-
-  for _, hunk in ipairs(hunks) do
-    if not hunk.repo_root or not hunk.filename or not hunk.file_new_start then
-      goto continue
-    end
-
-    local path = vim.fs.joinpath(hunk.repo_root, hunk.filename)
-    local file_lines = file_cache[path]
-    if file_lines == nil then
-      file_lines = read_file_lines(path) or false
-      file_cache[path] = file_lines
-    end
-    if not file_lines then
-      goto continue
-    end
-
-    local new_start = hunk.file_new_start
-    local new_count = hunk.file_new_count or 0
-    local total = #file_lines
-
-    local before_start = math.max(1, new_start - max_lines)
-    if before_start < new_start then
-      local before = {}
-      for i = before_start, new_start - 1 do
-        before[#before + 1] = file_lines[i]
-      end
-      hunk.context_before = before
-    end
-
-    local after_start = new_start + new_count
-    local after_end = math.min(total, after_start + max_lines - 1)
-    if after_start <= total then
-      local after = {}
-      for i = after_start, after_end do
-        after[#after + 1] = file_lines[i]
-      end
-      hunk.context_after = after
-    end
-
-    ::continue::
-  end
-end
-
----@param a diffs.Hunk
----@param b diffs.Hunk
----@return boolean
-function M.hunks_eq(a, b)
-  local n = #a.lines
-  if n ~= #b.lines or a.filename ~= b.filename then
-    return false
-  end
-  if a.lines[1] ~= b.lines[1] then
-    return false
-  end
-  if n > 1 and a.lines[n] ~= b.lines[n] then
-    return false
-  end
-  if n > 2 then
-    local mid = math.floor(n / 2) + 1
-    if a.lines[mid] ~= b.lines[mid] then
-      return false
-    end
-  end
-  return true
-end
-
----@param old_entry diffs.HunkCacheEntry
----@param new_hunks diffs.Hunk[]
----@return table<integer, true>?
-local function carry_forward_highlighted(old_entry, new_hunks)
-  local old_hunks = old_entry.hunks
-  local old_hl = old_entry.highlighted
-  local old_n = #old_hunks
-  local new_n = #new_hunks
-  local highlighted = {}
-
-  local prefix_len = 0
-  local limit = math.min(old_n, new_n)
-  for i = 1, limit do
-    if not M.hunks_eq(old_hunks[i], new_hunks[i]) then
-      break
-    end
-    if old_hl[i] then
-      highlighted[i] = true
-    end
-    prefix_len = i
-  end
-
-  local suffix_len = 0
-  local max_suffix = limit - prefix_len
-  for j = 0, max_suffix - 1 do
-    local old_idx = old_n - j
-    local new_idx = new_n - j
-    if not M.hunks_eq(old_hunks[old_idx], new_hunks[new_idx]) then
-      break
-    end
-    if old_hl[old_idx] then
-      highlighted[new_idx] = true
-    end
-    suffix_len = j + 1
-  end
-
-  log.dbg(
-    'carry_forward: %d prefix + %d suffix of %d old -> %d new hunks',
-    prefix_len,
-    suffix_len,
-    old_n,
-    new_n
-  )
-  if next(highlighted) == nil then
-    return nil
-  end
-  return highlighted
-end
 
 ---@param hunks diffs.Hunk[]
 ---@param toprow integer
@@ -180,7 +42,7 @@ function M.find_visible_hunks(hunks, toprow, botrow)
   while lo < hi do
     local mid = math.floor((lo + hi) / 2)
     local h = hunks[mid]
-    local bottom = h.start_line - 1 + #h.lines - 1
+    local bottom = h.start_line + #h.lines - 1
     if bottom < toprow then
       lo = mid + 1
     else
@@ -234,6 +96,7 @@ end
 function M.new(opts)
   return setmetatable({
     ns = opts.ns,
+    get_attachment = opts.get_attachment,
     get_config = opts.get_config,
     hunk_cache = {},
     ft_retry_pending = {},
@@ -242,22 +105,35 @@ function M.new(opts)
 end
 
 ---@param bufnr integer
----@return integer
+---@return table
 function Cache:next_syntax_job(bufnr)
-  local job_id = (self.syntax_jobs[bufnr] or 0) + 1
+  local job_id = {}
   self.syntax_jobs[bufnr] = job_id
   return job_id
+end
+
+---@param hunk diffs.Hunk
+---@param vim_cache_hit? boolean
+---@return boolean
+function Cache:needs_syntax(hunk, vim_cache_hit)
+  local highlights = self.get_config().highlights
+  if
+    hunk.lang
+    or (hunk.header_start_line and hunk.header_lines and #hunk.header_lines > 0)
+    or (hunk.quote_width or 0) > 0
+    or (hunk.prefix_width or 1) > 1
+  then
+    return true
+  end
+  return not hunk.lang and hunk.ft ~= nil and highlights.vim and not vim_cache_hit
 end
 
 ---@param hunks diffs.Hunk[]?
 ---@return diffs.Hunk[]
 function Cache:collect_syntax_hunks(hunks)
-  local config = self.get_config()
   local syntax_hunks = {}
   for _, hunk in ipairs(hunks or {}) do
-    local has_syntax = hunk.lang and config.highlights.treesitter.enabled
-    local needs_vim = not hunk.lang and hunk.ft and config.highlights.vim.enabled
-    if has_syntax or needs_vim then
+    if self:needs_syntax(hunk) then
       syntax_hunks[#syntax_hunks + 1] = hunk
     end
   end
@@ -267,7 +143,7 @@ end
 ---@param bufnr integer
 ---@param tick integer
 ---@param changedtick integer
----@param job_id integer
+---@param job_id table
 ---@param deferred_syntax diffs.Hunk[]
 ---@return boolean
 function Cache:run_deferred_syntax(bufnr, tick, changedtick, job_id, deferred_syntax)
@@ -276,9 +152,9 @@ function Cache:run_deferred_syntax(bufnr, tick, changedtick, job_id, deferred_sy
   end
   if self.syntax_jobs[bufnr] ~= job_id then
     log.dbg(
-      'deferred syntax job superseded: cur=%s job=%d',
+      'deferred syntax job superseded: cur=%s job=%s',
       tostring(self.syntax_jobs[bufnr]),
-      job_id
+      tostring(job_id)
     )
     return false
   end
@@ -332,7 +208,7 @@ end
 
 ---@param bufnr integer
 function Cache:invalidate(bufnr)
-  self.syntax_jobs[bufnr] = (self.syntax_jobs[bufnr] or 0) + 1
+  self.syntax_jobs[bufnr] = {}
   local entry = self.hunk_cache[bufnr]
   if entry then
     entry.tick = -1
@@ -350,36 +226,16 @@ function Cache:ensure(bufnr)
   if entry and entry.tick == tick then
     return
   end
-  if entry and not entry.pending_clear then
-    local lc = vim.api.nvim_buf_line_count(bufnr)
-    local bc = vim.api.nvim_buf_get_offset(bufnr, lc)
-    if lc == entry.line_count and bc == entry.byte_count then
-      entry.tick = tick
-      entry.pending_clear = true
-      log.dbg('content unchanged in buffer %d (tick %d), skipping reparse', bufnr, tick)
-      return
-    end
-  end
-  local hunks = parser.parse_buffer(bufnr)
-  local lc = vim.api.nvim_buf_line_count(bufnr)
-  local bc = vim.api.nvim_buf_get_offset(bufnr, lc)
+  local attachment = self.get_attachment and self.get_attachment(bufnr)
+  local hunks = attachment and attachment.hunks and vim.deepcopy(attachment.hunks(bufnr))
+    or parser.parse_buffer(bufnr)
   log.dbg('parsed %d hunks in buffer %d (tick %d)', #hunks, bufnr, tick)
-  local config = self.get_config()
-  if config.highlights.context.enabled then
-    M.compute_hunk_context(hunks, config.highlights.context.lines)
-  end
-  local carried = entry
-    and not entry.pending_clear
-    and #entry.hunks == #hunks
-    and carry_forward_highlighted(entry, hunks)
   self.hunk_cache[bufnr] = {
     hunks = hunks,
     tick = tick,
-    highlighted = carried or {},
-    pending_clear = not carried,
+    highlighted = {},
+    pending_clear = true,
     warned_max_lines = false,
-    line_count = lc,
-    byte_count = bc,
   }
 
   local has_nil_ft = false
@@ -388,9 +244,18 @@ function Cache:ensure(bufnr)
       has_nil_ft = true
     end
   end
-  if has_nil_ft and vim.fn.did_filetype() ~= 0 and not self.ft_retry_pending[bufnr] then
-    self.ft_retry_pending[bufnr] = true
+  if
+    not (attachment and attachment.hunks)
+    and has_nil_ft
+    and vim.fn.did_filetype() ~= 0
+    and not self.ft_retry_pending[bufnr]
+  then
+    local retry = {}
+    self.ft_retry_pending[bufnr] = retry
     vim.schedule(function()
+      if self.ft_retry_pending[bufnr] ~= retry then
+        return
+      end
       if vim.api.nvim_buf_is_valid(bufnr) and self.hunk_cache[bufnr] then
         log.dbg('retrying filetype detection for buffer %d (was blocked by did_filetype)', bufnr)
         self:invalidate(bufnr)

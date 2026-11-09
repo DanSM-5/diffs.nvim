@@ -15,6 +15,8 @@ local saved_runtime_get_view_config
 local saved_runtime_get_highlight_opts
 local saved_schedule
 local saved_systemlist
+local saved_jobstart
+local saved_jobwait
 local saved_notify
 local test_buffers = {}
 local test_repos = {}
@@ -31,6 +33,23 @@ end
 
 local function mock_systemlist(fn)
   saved_systemlist = vim.fn.systemlist
+  saved_jobstart = vim.fn.jobstart
+  saved_jobwait = vim.fn.jobwait
+  local exit_code
+  vim.fn.jobstart = function(cmd, opts)
+    local result, code, stderr = fn(cmd)
+    exit_code = code or 0
+    local stdout = exit_code == 0 and vim.deepcopy(result or {}) or {}
+    stderr = stderr or (exit_code ~= 0 and vim.deepcopy(result or {}) or {})
+    stdout[#stdout + 1] = ''
+    stderr[#stderr + 1] = ''
+    opts.on_stdout(1, stdout)
+    opts.on_stderr(1, stderr)
+    return 1
+  end
+  vim.fn.jobwait = function()
+    return { exit_code }
+  end
   vim.fn.systemlist = function(cmd)
     local result, shell_error = fn(cmd)
     if shell_error and shell_error ~= 0 then
@@ -299,7 +318,9 @@ local function buffer_lines(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local ok, rail_width = pcall(vim.api.nvim_buf_get_var, bufnr, 'diffs_rail_width')
   if ok then
-    return rails.strip_lines(lines, rail_width, rails.separator_width_for_buffer(bufnr))
+    return vim.tbl_map(function(line)
+      return rails.strip(line, rail_width)
+    end, lines)
   end
   return lines
 end
@@ -395,6 +416,14 @@ local function restore_mocks()
   if saved_systemlist then
     vim.fn.systemlist = saved_systemlist
     saved_systemlist = nil
+  end
+  if saved_jobstart then
+    vim.fn.jobstart = saved_jobstart
+    saved_jobstart = nil
+  end
+  if saved_jobwait then
+    vim.fn.jobwait = saved_jobwait
+    saved_jobwait = nil
   end
   if saved_notify then
     vim.notify = saved_notify
@@ -508,16 +537,15 @@ describe('commands', function()
     local function assert_single_rail_display(bufnr, change)
       local display_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 
-      assert.are.equal(6, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_width'))
-      assert.are.equal(3, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_separator_width'))
+      assert.are.equal(8, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_width'))
       assert.are.equal('single', vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_style'))
       assert.are.equal('single', rails.style_for_buffer(bufnr))
-      assert.are.equal('    | diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
-      assert.is_true(table.concat(display_lines, '\n'):find('  2 | +' .. change, 1, true) ~= nil)
+      assert.are.equal('    │ diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
+      assert.is_true(table.concat(display_lines, '\n'):find('  2 │ +' .. change, 1, true) ~= nil)
     end
 
     it('creates single-rail generated buffers and keeps hunk metadata raw', function()
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
 
       local diff_spec = diffspec.index_to_worktree('lua/foo.lua')
       local bufnr = commands._test.create_generated_diff_buffer({
@@ -543,7 +571,7 @@ describe('commands', function()
     end)
 
     it('preserves single rails when generated buffers reload without an explicit style', function()
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
       mock_runtime_attach(function() end)
       mock_systemlist(function(cmd)
         assert.are.same({
@@ -576,7 +604,7 @@ describe('commands', function()
     end)
 
     it('lets generated buffer replacement override an existing rail style', function()
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
 
       local bufnr = commands._test.create_generated_diff_buffer({
         name = 'diffs://unstaged:all',
@@ -594,13 +622,12 @@ describe('commands', function()
       )
 
       local display_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-      assert.are.equal(8, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_width'))
-      assert.are.equal(3, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_separator_width'))
+      assert.are.equal(10, vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_width'))
       assert.are.equal('dual', vim.api.nvim_buf_get_var(bufnr, 'diffs_rail_style'))
       assert.are.equal('dual', rails.style_for_buffer(bufnr))
-      assert.are.equal('      | diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
+      assert.are.equal('      │ diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
       assert.is_true(
-        table.concat(display_lines, '\n'):find('    2 | +local dual = true', 1, true) ~= nil
+        table.concat(display_lines, '\n'):find('    2 │ +local dual = true', 1, true) ~= nil
       )
     end)
   end)
@@ -666,11 +693,11 @@ describe('commands', function()
       )
 
       assert.are.same(
-        {},
+        { 'origin/main', 'feature/topic' },
         commands._test.complete_diff('', 'Diff review origin/main ', #'Diff review origin/main ')
       )
       assert.are.same(
-        {},
+        { 'origin/main', 'feature/topic' },
         commands._test.complete_diff(
           '',
           'Diff review ++layout=split origin/main ',
@@ -678,33 +705,6 @@ describe('commands', function()
         )
       )
       assert.are.same({}, commands._test.complete_diff('', 'Diff HEAD ', #'Diff HEAD '))
-    end)
-  end)
-
-  describe('unified diff generation', function()
-    local old_lines = { 'local M = {}', 'return M' }
-    local new_lines = { 'local M = {}', 'local x = 1', 'return M' }
-    local diff_fn = vim.text and vim.text.diff or vim.diff
-
-    it('generates valid unified diff', function()
-      local old_content = table.concat(old_lines, '\n')
-      local new_content = table.concat(new_lines, '\n')
-      local diff_output = diff_fn(old_content, new_content, {
-        result_type = 'unified',
-        ctxlen = 3,
-      })
-      assert.is_not_nil(diff_output)
-      assert.is_true(diff_output:find('@@ ') ~= nil)
-      assert.is_true(diff_output:find('+local x = 1') ~= nil)
-    end)
-
-    it('returns empty for identical content', function()
-      local content = table.concat(old_lines, '\n')
-      local diff_output = diff_fn(content, content, {
-        result_type = 'unified',
-        ctxlen = 3,
-      })
-      assert.are.equal('', diff_output)
     end)
   end)
 
@@ -866,7 +866,7 @@ describe('commands', function()
         return '/tmp/repo'
       end)
       mock_runtime_attach(function() end)
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
 
       commands.diff(nil, false)
 
@@ -879,7 +879,7 @@ describe('commands', function()
       assert.are.equal('diffs://unstaged:lua/foo.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.index_to_worktree('lua/foo.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local diff_hunks = vim.api.nvim_buf_get_var(diff_buf, 'diffs_hunks')
       assert.are.equal(1, #diff_hunks)
@@ -898,11 +898,12 @@ describe('commands', function()
       assert.is_true(table.concat(lines, '\n'):find('+local x = 1', 1, true) ~= nil)
 
       local display_lines = vim.api.nvim_buf_get_lines(diff_buf, 0, -1, false)
-      assert.are.equal(8, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_width'))
-      assert.are.equal(3, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_separator_width'))
+      assert.are.equal(10, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_width'))
       assert.are.equal('dual', vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_style'))
-      assert.are.equal('      | diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
-      assert.is_true(table.concat(display_lines, '\n'):find('    2 | +local x = 1', 1, true) ~= nil)
+      assert.are.equal('      │ diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
+      assert.is_true(
+        table.concat(display_lines, '\n'):find('    2 │ +local x = 1', 1, true) ~= nil
+      )
 
       local qf = quickfix_items()
       assert.are.equal(0, #qf)
@@ -935,7 +936,7 @@ describe('commands', function()
         return '/tmp/repo'
       end)
       mock_runtime_attach(function() end)
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
 
       vim.fn.setqflist({}, ' ', {
         title = 'user list',
@@ -961,7 +962,7 @@ describe('commands', function()
 
     it('opens stacked :Diff as a generated buffer with single rails', function()
       mock_runtime_attach(function() end)
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
       create_split_source()
 
       commands.diff('++layout=stacked', false)
@@ -973,14 +974,13 @@ describe('commands', function()
       assert.are.equal('diffs://unstaged:lua/foo.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.index_to_worktree('lua/foo.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
-      assert.are.equal(6, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_width'))
-      assert.are.equal(3, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_separator_width'))
+      assert.are.equal(8, vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_width'))
       assert.are.equal('single', vim.api.nvim_buf_get_var(diff_buf, 'diffs_rail_style'))
       assert.are.equal('single', rails.style_for_buffer(diff_buf))
-      assert.are.equal('    | diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
-      assert.is_true(table.concat(display_lines, '\n'):find('  2 | +local x = 1', 1, true) ~= nil)
+      assert.are.equal('    │ diff --git a/lua/foo.lua b/lua/foo.lua', display_lines[1])
+      assert.is_true(table.concat(display_lines, '\n'):find('  2 │ +local x = 1', 1, true) ~= nil)
       assert.is_false(has_buf_var(diff_buf, 'diffs_split_peer'))
 
       for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -1022,7 +1022,7 @@ describe('commands', function()
       assert.are.equal('diffs://unstaged:lua/new.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.index_to_worktree('lua/new.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local text = table.concat(lines, '\n')
       assert.is_true(text:find('new file mode 100644', 1, true) ~= nil)
@@ -1037,8 +1037,6 @@ describe('commands', function()
         mock_view_config({
           default_layout = 'split',
           prefix = true,
-          change_bar = '┃',
-          rail_separator = '│',
         })
         create_split_source()
         commands.diff(nil, false)
@@ -1062,7 +1060,7 @@ describe('commands', function()
       local saved_splitright = vim.o.splitright
       vim.o.splitright = false
       local ok, err = pcall(function()
-        mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+        mock_view_config({ prefix = true })
         create_split_source()
         commands.diff('++layout=split', false)
       end)
@@ -1092,10 +1090,10 @@ describe('commands', function()
       assert.is_true(vim.tbl_contains(left_lines, ''))
       assert.are.same(
         diffspec.index_to_worktree('lua/foo.lua'),
-        vim.api.nvim_buf_get_var(left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(left_buf, 'diffs_source').spec
       )
-      assert.are.equal('left', vim.api.nvim_buf_get_var(left_buf, 'diffs_split_side'))
-      assert.are.equal('right', vim.api.nvim_buf_get_var(right_buf, 'diffs_split_side'))
+      assert.are.equal('left', vim.api.nvim_buf_get_var(left_buf, 'diffs_source').side)
+      assert.are.equal('right', vim.api.nvim_buf_get_var(right_buf, 'diffs_source').side)
       assert.are.equal('lua', vim.api.nvim_get_option_value('filetype', { buf = left_buf }))
       assert.are.equal('lua', vim.api.nvim_get_option_value('filetype', { buf = right_buf }))
       assert.is_false(vim.api.nvim_get_option_value('modifiable', { buf = left_buf }))
@@ -1116,7 +1114,6 @@ describe('commands', function()
       assert.is_true(vim.api.nvim_get_option_value('scrollbind', { win = right_win }))
       assert.is_true(vim.api.nvim_get_option_value('cursorbind', { win = left_win }))
       assert.is_true(vim.api.nvim_get_option_value('cursorbind', { win = right_win }))
-      assert.are.equal(1, #vim.api.nvim_buf_get_var(right_buf, 'diffs_split_hunks'))
       assert.is_true(helpers.has_keymap(left_buf, 'q'))
       assert.is_true(helpers.has_keymap(right_buf, 'q'))
       assert.is_true(helpers.has_keymap(left_buf, '<CR>'))
@@ -1142,7 +1139,7 @@ describe('commands', function()
       vim.v.lnum = 2
       local rail = require('diffs.split').statuscolumn()
       assert.is_true(rail:find('DiffsAddBar', 1, true) ~= nil)
-      assert.is_true(rail:find('┃', 1, true) ~= nil)
+      assert.is_true(rail:find('▏', 1, true) ~= nil)
 
       local qf = quickfix_items()
       assert.are.equal(0, #qf)
@@ -1156,7 +1153,7 @@ describe('commands', function()
     end)
 
     it('paints the configured intra word-diff overlay on both split panes', function()
-      mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+      mock_view_config({ prefix = true })
       create_split_source({
         index_lines = { 'function f()', '  return 111', '  log()', 'end' },
         worktree_lines = { 'function f()', '  return 222', '  log()', 'end' },
@@ -1201,9 +1198,9 @@ describe('commands', function()
     end)
 
     it('skips the intra overlay when highlights.intra is disabled', function()
-      mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+      mock_view_config({ prefix = true })
       mock_highlight_opts(function(opts)
-        opts.highlights.intra.enabled = false
+        opts.highlights.intra = false
       end)
       create_split_source({
         index_lines = { 'function f()', '  return 111', '  log()', 'end' },
@@ -1223,7 +1220,7 @@ describe('commands', function()
     end)
 
     it('leaves split panes untouched when attach_diff re-runs', function()
-      mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+      mock_view_config({ prefix = true })
       create_split_source()
       commands.diff('++layout=split', false)
 
@@ -1242,7 +1239,7 @@ describe('commands', function()
     end)
 
     it('renders real per-side line numbers through the statuscolumn rail', function()
-      mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+      mock_view_config({ prefix = true })
       create_split_source({
         index_lines = { 'a', 'b', 'c', 'd' },
         worktree_lines = { 'X', 'a', 'b', 'c', 'd' },
@@ -1353,7 +1350,7 @@ describe('commands', function()
       local saved_splitright = vim.o.splitright
       vim.o.splitright = false
       local ok, err = pcall(function()
-        mock_view_config({ prefix = true, change_bar = '┃', rail_separator = '│' })
+        mock_view_config({ prefix = true })
         create_split_source()
         commands.diff_command('++layout=split', true)
       end)
@@ -1415,9 +1412,7 @@ describe('commands', function()
       table.insert(test_buffers, left_buf)
       table.insert(test_buffers, right_buf)
       local left_win, right_win = find_split_windows(left_buf, right_buf)
-      local hunks = vim.api.nvim_buf_get_var(right_buf, 'diffs_split_hunks')
 
-      assert.are.equal(2, #hunks)
       local right_loc = loclist_items(right_win)
       assert.are.equal(2, #right_loc)
       assert.are.equal(right_buf, right_loc[2].bufnr)
@@ -1428,22 +1423,21 @@ describe('commands', function()
         assert.are.equal(lrow, rrow)
         return rrow
       end
-      local function in_hunk(row, hunk)
-        return row >= hunk.new_range.start
-          and row <= math.max(hunk.new_range.start, hunk.new_range.finish)
+      local function in_hunk(row, item)
+        return row == item.lnum
       end
 
       vim.api.nvim_set_current_win(right_win)
       vim.api.nvim_win_set_cursor(right_win, { 1, 0 })
 
       split.goto_next(right_buf)
-      assert.is_true(in_hunk(synced_row(), hunks[1]))
+      assert.is_true(in_hunk(synced_row(), right_loc[1]))
 
       split.goto_next(right_buf)
-      assert.is_true(in_hunk(synced_row(), hunks[2]))
+      assert.is_true(in_hunk(synced_row(), right_loc[2]))
 
       split.goto_prev(right_buf)
-      assert.is_true(in_hunk(synced_row(), hunks[1]))
+      assert.is_true(in_hunk(synced_row(), right_loc[1]))
 
       vim.api.nvim_set_current_win(right_win)
       vim.cmd('lopen')
@@ -1486,10 +1480,6 @@ describe('commands', function()
       table.insert(test_buffers, left_buf)
       table.insert(test_buffers, right_buf)
       local left_win, right_win = find_split_windows(left_buf, right_buf)
-      local hunks = vim.api.nvim_buf_get_var(right_buf, 'diffs_split_hunks')
-
-      assert.are.equal(1, #hunks)
-      assert.are.equal(0, hunks[1].new_range.count)
 
       local qf = quickfix_items()
       assert.are.equal(0, #qf)
@@ -1497,7 +1487,7 @@ describe('commands', function()
       local right_loc = loclist_items(right_win)
       assert.are.equal(1, #right_loc)
       assert.are.equal(left_buf, right_loc[1].bufnr)
-      assert.are.equal(hunks[1].old_range.start, right_loc[1].lnum)
+      assert.are.equal(1, right_loc[1].lnum)
 
       vim.api.nvim_set_current_win(right_win)
       vim.cmd('lopen')
@@ -1512,11 +1502,11 @@ describe('commands', function()
       vim.cmd('normal \r')
       vim.wait(100, function()
         return vim.api.nvim_get_current_buf() == left_buf
-          and vim.api.nvim_win_get_cursor(left_win)[1] == hunks[1].old_range.start
+          and vim.api.nvim_win_get_cursor(left_win)[1] == right_loc[1].lnum
       end)
 
       assert.are.equal(left_buf, vim.api.nvim_get_current_buf())
-      assert.are.same({ hunks[1].old_range.start, 0 }, vim.api.nvim_win_get_cursor(left_win))
+      assert.are.same({ right_loc[1].lnum, 0 }, vim.api.nvim_win_get_cursor(left_win))
     end)
 
     it('opens the worktree split endpoint in an existing source window', function()
@@ -1756,10 +1746,10 @@ describe('commands', function()
 
       assert.are.equal('HEAD~3', captured_revision)
       assert.are.equal('diffs://HEAD~3:lua/foo.lua', vim.api.nvim_buf_get_name(diff_buf))
-      assert.are.equal('/tmp/repo', vim.api.nvim_buf_get_var(diff_buf, 'diffs_repo_root'))
+      assert.are.equal('/tmp/repo', vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').repo_root)
       assert.are.same(
         diffspec.rev_to_worktree('HEAD~3', 'lua/foo.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local diff_hunks = vim.api.nvim_buf_get_var(diff_buf, 'diffs_hunks')
       assert.are.equal(1, #diff_hunks)
@@ -1776,6 +1766,35 @@ describe('commands', function()
   end)
 
   describe('diff real repository rendering', function()
+    for _, layout in ipairs({ 'unified', 'stacked', 'split' }) do
+      it('reloads live worktree content in ' .. layout .. ' views', function()
+        local repo_root = create_repo()
+        local source_buf = edit_file(repo_root .. '/file.txt')
+        vim.api.nvim_buf_set_lines(source_buf, 0, -1, false, { 'unsaved first' })
+        mock_runtime_attach(function() end)
+        commands.diff('++layout=' .. layout, false)
+        local diff_buf = vim.api.nvim_get_current_buf()
+        test_buffers[#test_buffers + 1] = diff_buf
+        if layout == 'split' then
+          local peer = vim.b[diff_buf].diffs_split_peer
+          test_buffers[#test_buffers + 1] = peer
+          if vim.b[diff_buf].diffs_source.side == 'left' then
+            diff_buf = peer
+          end
+        end
+        assert.is_true(buffer_text(diff_buf):find('unsaved first', 1, true) ~= nil)
+
+        vim.api.nvim_buf_set_lines(source_buf, 0, -1, false, { 'unsaved second' })
+        commands.refresh(diff_buf)
+        assert.is_true(buffer_text(diff_buf):find('unsaved second', 1, true) ~= nil)
+        assert.are.same({ 'line 1', 'line 2' }, vim.fn.readfile(repo_root .. '/file.txt'))
+
+        vim.api.nvim_buf_delete(source_buf, { force = true })
+        commands.refresh(diff_buf)
+        assert.is_nil(buffer_text(diff_buf):find('unsaved second', 1, true))
+      end)
+    end
+
     it('reports no unstaged changes for staged-only tracked files', function()
       local repo_root = create_repo()
       local filepath = repo_root .. '/file.txt'
@@ -2098,7 +2117,7 @@ describe('commands', function()
       assert.are.equal('diffs://HEAD:other.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.rev_to_worktree('HEAD', 'other.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local text = table.concat(buffer_lines(diff_buf), '\n')
       assert.is_true(text:find('+local b = 2', 1, true) ~= nil)
@@ -2116,8 +2135,8 @@ describe('commands', function()
       table.insert(test_buffers, diff_buf)
       assert.are.equal('diffs://stage2:file.txt', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
-        diffspec.stage_to_worktree(2, 'file.txt'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        diffspec.file(diffspec.stage(2), diffspec.worktree(), 'file.txt'),
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       assert.is_false(helpers.has_keymap(diff_buf, 'dp'))
       assert.is_false(helpers.has_keymap(diff_buf, 'do'))
@@ -2140,14 +2159,26 @@ describe('commands', function()
       assert.is_true(rejected)
     end)
 
+    it('opens unmerged files with conflict handling disabled', function()
+      local _, filepath = create_conflicted_repo()
+      edit_file(filepath)
+      mock_runtime_attach(function() end)
+      mock_conflict_config(false)
+
+      commands.diff(nil, false)
+
+      local bufnr = vim.api.nvim_get_current_buf()
+      table.insert(test_buffers, bufnr)
+      assert.is_false(helpers.has_keymap(bufnr, 'go'))
+    end)
+
     it('routes direct :Diff on unmerged files to the generated unmerged view', function()
       local repo_root, filepath = create_conflicted_repo()
-      edit_file(filepath)
+      local source_buf = edit_file(filepath)
       local source_win = vim.api.nvim_get_current_win()
       mock_runtime_attach(function() end)
       mock_conflict_config({
         keymaps = helpers.default_conflict_keymaps(),
-        show_virtual_text = false,
       })
 
       assert.is_true(git.is_unmerged(filepath))
@@ -2162,7 +2193,7 @@ describe('commands', function()
         local text = table.concat(lines, '\n')
 
         assert.are.equal('diffs://unmerged:file.txt', vim.api.nvim_buf_get_name(bufnr))
-        assert.are.equal(repo_root, vim.api.nvim_buf_get_var(bufnr, 'diffs_repo_root'))
+        assert.are.equal(repo_root, vim.api.nvim_buf_get_var(bufnr, 'diffs_source').repo_root)
         assert.are.same({
           version = 1,
           kind = 'unmerged',
@@ -2170,9 +2201,8 @@ describe('commands', function()
           path = 'file.txt',
           working_path = filepath,
         }, vim.api.nvim_buf_get_var(bufnr, 'diffs_source'))
-        assert.is_true(vim.api.nvim_buf_get_var(bufnr, 'diffs_unmerged'))
-        assert.are.equal(filepath, vim.api.nvim_buf_get_var(bufnr, 'diffs_working_path'))
-        assert.is_false(has_buf_var(bufnr, 'diffs_spec'))
+        assert.are.equal(filepath, vim.api.nvim_buf_get_var(bufnr, 'diffs_source').working_path)
+        assert.is_nil(vim.api.nvim_buf_get_var(bufnr, 'diffs_source').spec)
         assert.is_false(has_buf_var(bufnr, 'diffs_hunks'))
         assert.are.equal('diff --git a/file.txt b/file.txt', lines[1])
         assert.is_true(text:find('-line 2 theirs', 1, true) ~= nil)
@@ -2234,15 +2264,15 @@ describe('commands', function()
       assert.are.equal('diffs://HEAD:file.txt', vim.api.nvim_buf_get_name(revision_buf))
       assert.are.same(
         diffspec.rev_to_worktree('HEAD', 'file.txt'),
-        vim.api.nvim_buf_get_var(revision_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(revision_buf, 'diffs_source').spec
       )
       assert.are.same({
         version = 1,
         kind = 'file',
         repo_root = repo_root,
         spec = diffspec.rev_to_worktree('HEAD', 'file.txt'),
+        worktree_buf = source_buf,
       }, vim.api.nvim_buf_get_var(revision_buf, 'diffs_source'))
-      assert.is_false(has_buf_var(revision_buf, 'diffs_unmerged'))
       assert.is_true(revision_text:find('+<<<<<<<', 1, true) ~= nil)
     end)
   end)
@@ -2278,7 +2308,7 @@ describe('commands', function()
       assert.are.equal('diffs://staged:lua/foo.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.head_to_index('lua/foo.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local diff_hunks = vim.api.nvim_buf_get_var(diff_buf, 'diffs_hunks')
       assert.are.equal(1, #diff_hunks)
@@ -2318,7 +2348,7 @@ describe('commands', function()
       assert.are.equal('diffs://unstaged:lua/foo.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.index_to_worktree('lua/foo.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local diff_hunks = vim.api.nvim_buf_get_var(diff_buf, 'diffs_hunks')
       assert.are.equal(1, #diff_hunks)
@@ -2358,7 +2388,7 @@ describe('commands', function()
       assert.are.equal('diffs://untracked:lua/new.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.index_to_worktree('lua/new.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local text = buffer_text(diff_buf)
       assert.is_true(text:find('new file mode 100644', 1, true) ~= nil)
@@ -2403,7 +2433,7 @@ describe('commands', function()
       assert.are.equal('diffs://staged:lua/new.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.head_to_index('lua/new.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local text = buffer_text(diff_buf)
       assert.is_true(text:find('new file mode 100644', 1, true) ~= nil)
@@ -2448,7 +2478,7 @@ describe('commands', function()
       assert.are.equal('diffs://staged:lua/deleted.lua', vim.api.nvim_buf_get_name(diff_buf))
       assert.are.same(
         diffspec.head_to_index('lua/deleted.lua'),
-        vim.api.nvim_buf_get_var(diff_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(diff_buf, 'diffs_source').spec
       )
       local text = buffer_text(diff_buf)
       assert.is_true(text:find('deleted file mode 100644', 1, true) ~= nil)
@@ -2559,7 +2589,7 @@ describe('commands', function()
         then
           return {}
         end
-        if contains_cmd_arg(cmd, '--merge-base') then
+        if contains_cmd_arg(cmd, 'origin/main...refs/forge/pr/42') then
           return review_lines
         end
         return section_lines
@@ -2605,22 +2635,16 @@ describe('commands', function()
 
     local function assert_lifecycle_state(bufnr, case)
       assert.are.equal(case.buffer_name, vim.api.nvim_buf_get_name(bufnr))
-      assert.are.equal('/tmp/repo', vim.api.nvim_buf_get_var(bufnr, 'diffs_repo_root'))
+      assert.are.equal('/tmp/repo', vim.api.nvim_buf_get_var(bufnr, 'diffs_source').repo_root)
       assert_generated_options(bufnr)
 
       if case.diff_spec then
-        assert.are.same(case.diff_spec, vim.api.nvim_buf_get_var(bufnr, 'diffs_spec'))
+        assert.are.same(case.diff_spec, vim.api.nvim_buf_get_var(bufnr, 'diffs_source').spec)
       else
-        assert.is_false(has_buf_var(bufnr, 'diffs_spec'))
+        assert.is_nil(vim.api.nvim_buf_get_var(bufnr, 'diffs_source').spec)
       end
 
       assert.are.same(case.source, vim.api.nvim_buf_get_var(bufnr, 'diffs_source'))
-
-      if case.review then
-        assert.are.equal(case.review.base, vim.api.nvim_buf_get_var(bufnr, 'diffs_review_base'))
-        assert.are.equal(case.review.target, vim.api.nvim_buf_get_var(bufnr, 'diffs_review_target'))
-        assert.are.equal(case.review.mode, vim.api.nvim_buf_get_var(bufnr, 'diffs_review_mode'))
-      end
 
       if case.hunk then
         local diff_hunks = vim.api.nvim_buf_get_var(bufnr, 'diffs_hunks')
@@ -2784,121 +2808,6 @@ describe('commands', function()
   end)
 
   describe('review helpers', function()
-    it('parses base-only review args', function()
-      local spec = commands._test.parse_review_arg('origin/main')
-      assert.are.same({ base = 'origin/main' }, spec)
-    end)
-
-    it('parses merge-base review args', function()
-      local spec = commands._test.parse_review_arg('origin/main...refs/pull/42/head')
-      assert.are.same({
-        base = 'origin/main',
-        target = 'refs/pull/42/head',
-        mode = 'merge-base',
-      }, spec)
-    end)
-
-    it('parses direct review args', function()
-      local spec = commands._test.parse_review_arg('origin/main..feature')
-      assert.are.same({
-        base = 'origin/main',
-        target = 'feature',
-        mode = 'direct',
-      }, spec)
-    end)
-
-    it('parses review command layout options', function()
-      local parsed =
-        commands._test.parse_review_command('++layout=split origin/main...refs/pull/42/head')
-
-      assert.are.same({
-        layout = 'split',
-        spec = {
-          base = 'origin/main',
-          target = 'refs/pull/42/head',
-          mode = 'merge-base',
-        },
-      }, parsed)
-    end)
-
-    it('parses review command stacked layout option', function()
-      local parsed =
-        commands._test.parse_review_command('++layout=stacked origin/main...refs/pull/42/head')
-
-      assert.are.same({
-        layout = 'stacked',
-        spec = {
-          base = 'origin/main',
-          target = 'refs/pull/42/head',
-          mode = 'merge-base',
-        },
-      }, parsed)
-    end)
-
-    it('rejects unsupported review command layout options', function()
-      local parsed, err = commands._test.parse_review_command('++layout=tiled origin/main')
-
-      assert.is_nil(parsed)
-      assert.are.equal('unsupported layout tiled', err)
-    end)
-
-    it('rejects repeated review command layout options', function()
-      local parsed, err =
-        commands._test.parse_review_command('++layout=split ++layout=unified origin/main')
-
-      assert.is_nil(parsed)
-      assert.are.equal('repeated ++layout option', err)
-    end)
-
-    it('treats non-layout plus-prefixed review args as review specs', function()
-      local parsed, err = commands._test.parse_review_command('++topic')
-
-      assert.is_nil(err)
-      assert.are.same({
-        layout = 'unified',
-        spec = { base = '++topic' },
-      }, parsed)
-    end)
-
-    it('rejects multiple review command specs', function()
-      local parsed, err = commands._test.parse_review_command('origin/main feature/topic')
-
-      assert.is_nil(parsed)
-      assert.are.equal('expected at most one review spec', err)
-    end)
-
-    it('parses ++nountracked into spec.untracked = false', function()
-      local parsed = commands._test.parse_review_command('++nountracked origin/main')
-
-      assert.are.same({
-        layout = 'unified',
-        spec = { base = 'origin/main', untracked = false },
-      }, parsed)
-    end)
-
-    it('combines ++nountracked with ++layout and a spec', function()
-      local parsed =
-        commands._test.parse_review_command('++layout=split ++nountracked origin/main...feature')
-
-      assert.are.same({
-        layout = 'split',
-        spec = {
-          base = 'origin/main',
-          target = 'feature',
-          mode = 'merge-base',
-          untracked = false,
-        },
-      }, parsed)
-    end)
-
-    it('rejects repeated ++nountracked options', function()
-      local parsed, err =
-        commands._test.parse_review_command('++nountracked ++nountracked origin/main')
-
-      assert.is_nil(parsed)
-      assert.are.equal('repeated ++nountracked option', err)
-    end)
-
     it('normalizes default base inside the resolved repo', function()
       local captured_cmds = {}
       mock_repo_root(function(path)
@@ -2925,10 +2834,7 @@ describe('commands', function()
         { 'git', '-C', '/tmp/repo', 'symbolic-ref', 'refs/remotes/origin/HEAD' },
         captured_cmds[1]
       )
-      assert.are.same(
-        { 'git', '-C', '/tmp/repo', 'rev-parse', '--verify', '--quiet', 'origin/main^{commit}' },
-        captured_cmds[2]
-      )
+      assert.are.equal(1, #captured_cmds)
     end)
 
     it('completes target refs after merge-base separator', function()
@@ -3001,7 +2907,7 @@ describe('commands', function()
         )
       )
       assert.are.same(
-        {},
+        { 'origin/main', 'feature/topic', '++topic' },
         commands._test.complete_diff('', 'Diff review origin/main ', #'Diff review origin/main ')
       )
       assert.are.same(
@@ -3035,112 +2941,94 @@ describe('commands', function()
   end)
 
   describe('review', function()
-    it('reports a missing base ref before rendering', function()
-      local called_diff = false
-      local notifications = capture_notifications()
-      mock_repo_root(function(path)
-        assert.are.equal('/tmp/repo/.', path)
-        return '/tmp/repo'
-      end)
-      mock_systemlist(function(cmd)
-        if cmd[4] == 'diff' then
-          called_diff = true
-        end
-        if cmd[4] == 'rev-parse' then
-          return {}, 1
-        end
-        return {}
-      end)
+    it('reports Git errors from the operation without preflight ref checks', function()
+      for _, case in ipairs({
+        {
+          base = 'missing/ref',
+          operation = 'merge-base',
+          message = 'fatal: Not a valid object name missing/ref',
+        },
+        {
+          base = 'HEAD',
+          target = 'missing/target',
+          operation = 'diff',
+          message = "fatal: bad revision 'missing/target'",
+        },
+        {
+          base = 'HEAD',
+          target = 'other',
+          operation = 'diff',
+          message = 'fatal: no merge base found',
+        },
+      }) do
+        local called = {}
+        local notifications = capture_notifications()
+        mock_repo_root(function()
+          return '/tmp/repo'
+        end)
+        mock_systemlist(function(cmd)
+          called[#called + 1] = cmd[4]
+          return { case.message }, 128
+        end)
 
-      local bufnr = commands.review({
-        base = 'missing/ref',
-        repo = '/tmp/repo',
-      })
+        local bufnr = commands.review({
+          base = case.base,
+          target = case.target,
+          repo = '/tmp/repo',
+        })
 
-      assert.is_nil(bufnr)
-      assert.is_false(called_diff)
-      assert.are.equal(vim.log.levels.ERROR, notifications[#notifications].level)
-      assert.is_true(
-        notifications[#notifications].message:find(
-          'review base ref not found: missing/ref (spec: missing/ref)',
-          1,
-          true
-        ) ~= nil
-      )
+        assert.is_nil(bufnr)
+        assert.are.same({ case.operation }, called)
+        assert.are.equal(vim.log.levels.ERROR, notifications[#notifications].level)
+        assert.is_true(notifications[#notifications].message:find(case.message, 1, true) ~= nil)
+        restore_mocks()
+      end
     end)
 
-    it('reports a missing target ref before rendering', function()
-      local called_diff = false
-      local called_merge_base = false
-      local notifications = capture_notifications()
-      mock_repo_root(function(path)
-        assert.are.equal('/tmp/repo/.', path)
+    it(
+      'passes invalid revision arguments to Git without treating them as paths or flags',
+      function()
+        local repo_root = create_repo()
+        local notifications = capture_notifications()
+        for _, target in ipairs({ 'file.txt', '--stat' }) do
+          local bufnr = commands.review({
+            base = 'HEAD',
+            target = target,
+            mode = 'direct',
+            repo = repo_root,
+          })
+          assert.is_nil(bufnr)
+          assert.are.equal(vim.log.levels.ERROR, notifications[#notifications].level)
+          assert.is_true(notifications[#notifications].message:find(target, 1, true) ~= nil)
+        end
+      end
+    )
+
+    it('reports successful Git warnings without inserting them into review buffers', function()
+      mock_repo_root(function()
         return '/tmp/repo'
       end)
-      mock_systemlist(function(cmd)
-        if cmd[4] == 'diff' then
-          called_diff = true
-        elseif cmd[4] == 'merge-base' then
-          called_merge_base = true
-        elseif cmd[4] == 'rev-parse' and cmd[7] == 'missing/target^{commit}' then
-          return {}, 1
-        end
-        return {}
-      end)
-
-      local bufnr = commands.review({
-        base = 'HEAD',
-        target = 'missing/target',
-        mode = 'merge-base',
-        repo = '/tmp/repo',
-      })
-
-      assert.is_nil(bufnr)
-      assert.is_false(called_diff)
-      assert.is_false(called_merge_base)
-      assert.are.equal(vim.log.levels.ERROR, notifications[#notifications].level)
-      assert.is_true(
-        notifications[#notifications].message:find(
-          'review target ref not found: missing/target (spec: HEAD...missing/target)',
-          1,
-          true
-        ) ~= nil
-      )
-    end)
-
-    it('reports a missing merge base before rendering merge-base reviews', function()
-      local called_diff = false
+      mock_runtime_attach(function() end)
       local notifications = capture_notifications()
-      mock_repo_root(function(path)
-        assert.are.equal('/tmp/repo/.', path)
-        return '/tmp/repo'
+      mock_systemlist(function()
+        return {
+          'diff --git a/file.lua b/file.lua',
+          '--- a/file.lua',
+          '+++ b/file.lua',
+          '@@ -1 +1 @@',
+          '-old',
+          '+new',
+        },
+          0,
+          { 'warning: multiple merge bases' }
       end)
-      mock_systemlist(function(cmd)
-        if cmd[4] == 'diff' then
-          called_diff = true
-        elseif cmd[4] == 'merge-base' then
-          return {}, 1
-        end
-        return {}
-      end)
-
-      local bufnr = commands.review({
-        base = 'HEAD',
-        target = 'other',
-        mode = 'merge-base',
-        repo = '/tmp/repo',
-      })
-
-      assert.is_nil(bufnr)
-      assert.is_false(called_diff)
-      assert.are.equal(vim.log.levels.ERROR, notifications[#notifications].level)
-      assert.is_true(
-        notifications[#notifications].message:find(
-          'review merge base not found for spec: HEAD...other',
-          1,
-          true
-        ) ~= nil
-      )
+      local bufnr = commands.review({ base = 'main', target = 'topic', repo = '/tmp/repo' })
+      assert.is_not_nil(bufnr)
+      test_buffers[#test_buffers + 1] = bufnr
+      assert.is_nil(buffer_text(bufnr):find('warning:', 1, true))
+      assert.is_true(buffer_text(bufnr):find('+new', 1, true) ~= nil)
+      assert.are.equal(vim.log.levels.WARN, notifications[1].level)
+      assert.is_true(notifications[1].message:find('warning: multiple merge bases', 1, true) ~= nil)
     end)
 
     it('opens a review buffer for an explicit merge-base target', function()
@@ -3188,17 +3076,14 @@ describe('commands', function()
         '--no-color',
         '--src-prefix=a/',
         '--dst-prefix=b/',
-        '--merge-base',
-        'origin/main',
-        'refs/forge/pr/42',
+        '--end-of-options',
+        'origin/main...refs/forge/pr/42',
+        '--',
       }, captured_cmd)
       assert.are.equal(
         'diffs://review:origin/main...refs/forge/pr/42',
         vim.api.nvim_buf_get_name(bufnr)
       )
-      assert.are.equal('origin/main', vim.api.nvim_buf_get_var(bufnr, 'diffs_review_base'))
-      assert.are.equal('refs/forge/pr/42', vim.api.nvim_buf_get_var(bufnr, 'diffs_review_target'))
-      assert.are.equal('merge-base', vim.api.nvim_buf_get_var(bufnr, 'diffs_review_mode'))
     end)
 
     it('initializes generated review metadata before diff FileType attach', function()
@@ -3273,13 +3158,13 @@ describe('commands', function()
 
       local qf = quickfix_items()
       assert.are.equal(7, #qf)
-      assert.is_true(qf[1].text:find('[Branch] lua/branch.lua', 1, true) ~= nil)
-      assert.is_true(qf[2].text:find('[Branch] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[3].text:find('[Staged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[4].text:find('[Staged] lua/staged.lua', 1, true) ~= nil)
-      assert.is_true(qf[5].text:find('[Unstaged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[6].text:find('[Unstaged] lua/unstaged.lua', 1, true) ~= nil)
-      assert.is_true(qf[7].text:find('[Untracked] lua/new.lua', 1, true) ~= nil)
+      assert.are.equal('lua/branch.lua', vim.trim(qf[1].module))
+      assert.are.equal('lua/dup.lua', vim.trim(qf[2].module))
+      assert.are.equal('lua/dup.lua', vim.trim(qf[3].module))
+      assert.are.equal('lua/staged.lua', vim.trim(qf[4].module))
+      assert.are.equal('lua/dup.lua', vim.trim(qf[5].module))
+      assert.are.equal('lua/unstaged.lua', vim.trim(qf[6].module))
+      assert.are.equal('lua/new.lua', vim.trim(qf[7].module))
 
       assert.are.equal('branch:lua/dup.lua', qf[2].user_data.diffs.key)
       assert.are.equal('staged:lua/dup.lua', qf[3].user_data.diffs.key)
@@ -3349,10 +3234,10 @@ describe('commands', function()
 
       local qf = quickfix_items()
       assert.are.equal(7, #qf)
-      assert.is_true(qf[3].text:find('[Staged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[4].text:find('[Staged] lua/staged.lua', 1, true) ~= nil)
-      assert.is_true(qf[5].text:find('[Unstaged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[6].text:find('[Unstaged] lua/unstaged.lua', 1, true) ~= nil)
+      assert.are.equal('lua/dup.lua', vim.trim(qf[3].module))
+      assert.are.equal('lua/staged.lua', vim.trim(qf[4].module))
+      assert.are.equal('lua/dup.lua', vim.trim(qf[5].module))
+      assert.are.equal('lua/unstaged.lua', vim.trim(qf[6].module))
     end)
 
     it('renders worktree sections when diff.noprefix is enabled', function()
@@ -3374,17 +3259,17 @@ describe('commands', function()
 
       local qf = quickfix_items()
       assert.are.equal(7, #qf)
-      assert.is_true(qf[3].text:find('[Staged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[4].text:find('[Staged] lua/staged.lua', 1, true) ~= nil)
-      assert.is_true(qf[5].text:find('[Unstaged] lua/dup.lua', 1, true) ~= nil)
-      assert.is_true(qf[6].text:find('[Unstaged] lua/unstaged.lua', 1, true) ~= nil)
+      assert.are.equal('lua/dup.lua', vim.trim(qf[3].module))
+      assert.are.equal('lua/staged.lua', vim.trim(qf[4].module))
+      assert.are.equal('lua/dup.lua', vim.trim(qf[5].module))
+      assert.are.equal('lua/unstaged.lua', vim.trim(qf[6].module))
     end)
 
     it('opens review stacked layout as a single generated review map with single rails', function()
       local repo = create_current_state_review_repo()
       edit_file(repo.repo_root .. '/lua/branch.lua')
       mock_runtime_attach(function() end)
-      mock_view_config({ prefix = true, change_bar = '▏', rail_separator = '|' })
+      mock_view_config({ prefix = true })
 
       local bufnr = commands.review_command(('++layout=stacked %s'):format(repo.base))
       assert.is_not_nil(bufnr)
@@ -3398,7 +3283,7 @@ describe('commands', function()
       assert.are.equal('single', rails.style_for_buffer(bufnr))
       assert.are.same({ display = repo.base, layout = 'stacked' }, vim.b[bufnr].diffs_review)
       assert.is_true(helpers.has_keymap(bufnr, 'gs'))
-      assert.is_true(display_lines[1]:find('    | # Branch:', 1, true) ~= nil)
+      assert.is_true(display_lines[1]:find('    │ # Branch:', 1, true) ~= nil)
       assert.is_true(text:find('# Branch:', 1, true) ~= nil)
       assert.is_true(text:find('# Staged:', 1, true) ~= nil)
       assert.is_true(text:find('# Unstaged:', 1, true) ~= nil)
@@ -3470,8 +3355,7 @@ describe('commands', function()
     end
 
     local function assert_target_at_hunk(panes, hunk_index)
-      local hunks = vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_split_hunks')
-      local hunk = hunks[hunk_index]
+      local hunk = loclist_items(panes.right_win)[hunk_index]
       assert.is_not_nil(hunk)
       local left_row = vim.api.nvim_win_get_cursor(panes.left_win)[1]
       local right_row = vim.api.nvim_win_get_cursor(panes.right_win)[1]
@@ -3559,14 +3443,14 @@ describe('commands', function()
       )
       assert.are.same(
         diffspec.index_to_worktree('file.txt'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.index_to_worktree('file.txt'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
-      assert.are.equal('left', vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_split_side'))
-      assert.are.equal('right', vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_split_side'))
+      assert.are.equal('left', vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').side)
+      assert.are.equal('right', vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').side)
       assert.are.same(
         { 'line 1', 'line 2' },
         vim.api.nvim_buf_get_lines(panes.left_buf, 0, -1, false)
@@ -3878,7 +3762,7 @@ describe('commands', function()
       assert.are.equal(find_buffer_line(map_buf, ' six'), returned_line)
     end)
 
-    it('restores duplicate current-state review paths by review key', function()
+    it('preserves review keys through quickfix jumps and layout toggles', function()
       local repo = create_current_state_review_repo()
       edit_file(repo.repo_root .. '/lua/dup.lua')
       mock_runtime_attach(function() end)
@@ -3891,15 +3775,42 @@ describe('commands', function()
       table.insert(test_buffers, review_buf)
       local review_win = find_window_for_buffer(review_buf)
       assert.is_not_nil(review_win)
-      local line =
-        find_buffer_line_after(review_buf, '# Unstaged:', 'diff --git a/lua/dup.lua b/lua/dup.lua')
-      assert.is_not_nil(line)
       vim.api.nvim_set_current_win(review_win)
-      vim.api.nvim_win_set_cursor(review_win, { line, 0 })
+      vim.cmd('copen')
+      local qf_win = vim.api.nvim_get_current_win()
+      local qf_buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_win_set_cursor(qf_win, { 5, 0 })
+      run_buf_keymap(qf_buf, '<CR>')
+      assert.are.equal(review_win, vim.api.nvim_get_current_win())
 
       local left_buf = commands.review_toggle_layout()
       local panes = track_panes(left_buf)
       assert.are.equal('unstaged:lua/dup.lua', panes.state.selected_key)
+      assert.are.equal(5, vim.fn.getqflist({ idx = 0 }).idx)
+      local wins = main_windows()
+
+      for _, row in ipairs({ 3, 5, 5 }) do
+        vim.api.nvim_set_current_win(qf_win)
+        vim.api.nvim_win_set_cursor(qf_win, { row, 0 })
+        run_buf_keymap(qf_buf, '<CR>')
+        panes = track_panes(panes.state.left_buf)
+        local item = quickfix_items()[row]
+        assert.are.equal(item.user_data.diffs.key, panes.state.selected_key)
+        assert.are.same(item.user_data.diffs.diff_spec, vim.b[panes.right_buf].diffs_source.spec)
+        assert.are.equal(panes.right_win, vim.api.nvim_get_current_win())
+        assert.are.equal(row, vim.fn.getqflist({ idx = 0 }).idx)
+        assert.are.same(wins, main_windows())
+        assert.is_nil(visible_review_map())
+      end
+
+      commands.review_prev_file()
+      panes = track_panes(panes.state.left_buf)
+      assert.are.equal(4, vim.fn.getqflist({ idx = 0 }).idx)
+      assert.are.equal(4, vim.api.nvim_win_get_cursor(qf_win)[1])
+      commands.review_next_file()
+      panes = track_panes(panes.state.left_buf)
+      assert.are.equal(5, vim.fn.getqflist({ idx = 0 }).idx)
+      assert.are.equal(5, vim.api.nvim_win_get_cursor(qf_win)[1])
 
       vim.api.nvim_set_current_win(panes.left_win)
       local map_buf = commands.review_toggle_layout()
@@ -3984,11 +3895,11 @@ describe('commands', function()
 
       assert.are.same(
         diffspec.rev_to_rev('binary-first-base', 'binary-first-topic', 'zzz-changed.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.rev_to_rev('binary-first-base', 'binary-first-topic', 'zzz-changed.lua'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
       assert.are.same({ 'old' }, vim.api.nvim_buf_get_lines(panes.left_buf, 0, -1, false))
       assert.are.same({ 'new' }, vim.api.nvim_buf_get_lines(panes.right_buf, 0, -1, false))
@@ -4013,9 +3924,11 @@ describe('commands', function()
 
       local qf = quickfix_items()
       assert.are.equal(3, #qf)
-      assert.is_true(qf[1].text:match('^aaa%-one%.lua%s+%+1%s+%-1$') ~= nil)
-      assert.are.equal('bbb-bin.dat (skipped)', qf[2].text)
-      assert.is_true(qf[3].text:match('^ccc%-two%.lua%s+%+1%s+%-1$') ~= nil)
+      assert.are.equal('aaa-one.lua', vim.trim(qf[1].module))
+      assert.are.equal('+1 -1', qf[1].text)
+      assert.are.equal('bbb-bin.dat (skipped)', vim.trim(qf[2].module))
+      assert.are.equal('ccc-two.lua', vim.trim(qf[3].module))
+      assert.are.equal('+1 -1', qf[3].text)
       assert.is_false(qf[1].user_data.diffs.skipped)
       assert.is_true(qf[2].user_data.diffs.skipped)
       assert.is_false(qf[3].user_data.diffs.skipped)
@@ -4040,8 +3953,14 @@ describe('commands', function()
 
         local left_buf = commands.review_split({ bufnr = review_buf })
         local panes = track_panes(left_buf)
-        assert.are.same(expected_spec, vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec'))
-        assert.are.same(expected_spec, vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec'))
+        assert.are.same(
+          expected_spec,
+          vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
+        )
+        assert.are.same(
+          expected_spec,
+          vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
+        )
         assert.is_not_nil(find_window_for_buffer(panes.left_buf))
         assert.is_not_nil(find_window_for_buffer(panes.right_buf))
         assert.is_nil(find_window_for_buffer(review_buf))
@@ -4064,7 +3983,7 @@ describe('commands', function()
       local panes = track_panes(left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
 
       assert.are.equal(0, #quickfix_items())
@@ -4082,11 +4001,11 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/two.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/two.lua'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
       assert.is_true(buffer_text(panes.right_buf):find('line 11 changed', 1, true) ~= nil)
       assert.are.equal(0, #quickfix_items())
@@ -4096,7 +4015,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
 
       vim.api.nvim_set_current_win(panes.right_win)
@@ -4104,7 +4023,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/two.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
 
       assert_target_at_hunk(panes, 1)
@@ -4138,7 +4057,7 @@ describe('commands', function()
       local panes = track_panes(left_buf)
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'aaa-one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
 
       vim.api.nvim_set_current_win(panes.right_win)
@@ -4146,7 +4065,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'ccc-two.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.equal(vim.log.levels.INFO, notifications[#notifications].level)
       assert.are.equal(
@@ -4159,7 +4078,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'aaa-one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.equal(vim.log.levels.INFO, notifications[#notifications].level)
       assert.are.equal(
@@ -4178,7 +4097,7 @@ describe('commands', function()
       local panes = track_panes(left_buf)
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'aaa-one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
 
       vim.api.nvim_set_current_win(panes.right_win)
@@ -4187,7 +4106,7 @@ describe('commands', function()
 
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'aaa-one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.equal(1, #notifications)
       assert.are.equal(vim.log.levels.INFO, notifications[1].level)
@@ -4225,7 +4144,7 @@ describe('commands', function()
       assert.is_true(formatted[3]:match('^ccc%-two%.lua%s+%+1%s+%-1$') ~= nil)
       assert.are.same(
         diffspec.rev_to_rev('binary-base', 'binary-topic', 'aaa-one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.equal(1, #notifications)
       assert.are.equal('[diffs]: review skipped 1 file(s): bbb-bin.dat', notifications[1].message)
@@ -4265,7 +4184,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/two.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.equal(2, commands.review_current(panes.left_buf).index)
 
@@ -4319,7 +4238,7 @@ describe('commands', function()
       panes = track_panes(panes.state.left_buf)
       assert.are.same(
         diffspec.rev_to_rev(repo.base, repo.target, 'lua/two.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
     end)
 
@@ -4392,7 +4311,7 @@ describe('commands', function()
 
       local qf = quickfix_items()
       assert.are.equal(1, #qf)
-      assert.is_true(qf[1].text:find('[Untracked] lua/new.lua', 1, true) ~= nil)
+      assert.are.equal('lua/new.lua', vim.trim(qf[1].module))
     end)
 
     it('routes current-state conflict reviews to read-only unmerged target views', function()
@@ -4425,11 +4344,11 @@ describe('commands', function()
 
       assert.are.same(
         diffspec.rev_to_rev(':2', ':3', 'file.txt'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.rev_to_rev(':2', ':3', 'file.txt'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
       assert.is_true(buffer_text(panes.left_buf):find('line 2 theirs', 1, true) ~= nil)
       assert.is_true(buffer_text(panes.right_buf):find('line 2 ours', 1, true) ~= nil)
@@ -4445,11 +4364,11 @@ describe('commands', function()
 
       assert.are.same(
         diffspec.index_to_worktree('lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.index_to_worktree('lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
     end)
 
@@ -4464,11 +4383,11 @@ describe('commands', function()
 
       assert.are.same(
         diffspec.rev_to_rev(repo.base_sha, repo.target, 'lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.left_buf, 'diffs_source').spec
       )
       assert.are.same(
         diffspec.rev_to_rev(repo.base_sha, repo.target, 'lua/one.lua'),
-        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_spec')
+        vim.api.nvim_buf_get_var(panes.right_buf, 'diffs_source').spec
       )
     end)
 
@@ -4541,11 +4460,11 @@ describe('commands', function()
       assert.are.equal(2, #qf)
       assert.are.equal(bufnr, qf[1].bufnr)
       assert.are.equal(1, qf[1].lnum)
-      assert.is_true(qf[1].text:find('lua/mode.lua (skipped)', 1, true) ~= nil)
+      assert.are.equal('lua/mode.lua (skipped)', vim.trim(qf[1].module))
       assert.is_true(qf[1].user_data.diffs.skipped)
       assert.are.equal(bufnr, qf[2].bufnr)
       assert.are.equal(4, qf[2].lnum)
-      assert.is_true(qf[2].text:find('lua/changed.lua', 1, true) ~= nil)
+      assert.are.equal('lua/changed.lua', vim.trim(qf[2].module))
       assert.is_false(qf[2].user_data.diffs.skipped)
 
       assert.are.equal(0, #loclist_items())
@@ -4557,71 +4476,6 @@ describe('commands', function()
       assert.are.equal(1, #loc)
       assert.are.equal(7, loc[1].lnum)
       assert.is_true(loc[1].text:find('lua/changed.lua', 1, true) ~= nil)
-    end)
-  end)
-
-  describe('review_file_at_line', function()
-    local review_test_buffers = {}
-
-    after_each(function()
-      for _, bufnr in ipairs(review_test_buffers) do
-        if vim.api.nvim_buf_is_valid(bufnr) then
-          vim.api.nvim_buf_delete(bufnr, { force = true })
-        end
-      end
-      review_test_buffers = {}
-    end)
-
-    it('returns filename at cursor line', function()
-      local bufnr = vim.api.nvim_create_buf(false, true)
-      table.insert(review_test_buffers, bufnr)
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-        'diff --git a/foo.lua b/foo.lua',
-        '--- a/foo.lua',
-        '+++ b/foo.lua',
-        '@@ -1,3 +1,4 @@',
-        ' local M = {}',
-        '+local x = 1',
-        ' return M',
-      })
-
-      assert.are.equal('foo.lua', commands.review_file_at_line(bufnr, 6))
-    end)
-
-    it('returns correct file in multi-file diff', function()
-      local bufnr = vim.api.nvim_create_buf(false, true)
-      table.insert(review_test_buffers, bufnr)
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-        'diff --git a/foo.lua b/foo.lua',
-        '@@ -1 +1 @@',
-        '-old',
-        '+new',
-        'diff --git a/bar.lua b/bar.lua',
-        '@@ -1 +1 @@',
-        '-old',
-        '+new',
-      })
-
-      assert.are.equal('foo.lua', commands.review_file_at_line(bufnr, 3))
-      assert.are.equal('bar.lua', commands.review_file_at_line(bufnr, 7))
-    end)
-
-    it('returns nil before any diff header', function()
-      local bufnr = vim.api.nvim_create_buf(false, true)
-      table.insert(review_test_buffers, bufnr)
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
-        'some preamble text',
-        'diff --git a/foo.lua b/foo.lua',
-      })
-
-      assert.is_nil(commands.review_file_at_line(bufnr, 1))
-    end)
-
-    it('returns nil on empty buffer', function()
-      local bufnr = vim.api.nvim_create_buf(false, true)
-      table.insert(review_test_buffers, bufnr)
-
-      assert.is_nil(commands.review_file_at_line(bufnr, 1))
     end)
   end)
 

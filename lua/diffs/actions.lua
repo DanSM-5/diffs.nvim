@@ -235,22 +235,11 @@ end
 ---@param operation "stage"|"unstage"
 ---@param opts? { recount?: boolean }
 ---@return boolean, string?
-local function checked_apply(repo_root, patch, operation, opts)
+local function apply(repo_root, patch, operation, opts)
   opts = opts or {}
-  local reverse = operation == 'unstage'
   local ok, output = git.apply_patch(repo_root, patch, {
     cached = true,
-    reverse = reverse,
-    check = true,
-    recount = opts.recount,
-  })
-  if not ok then
-    return false, format_git_output(output)
-  end
-
-  ok, output = git.apply_patch(repo_root, patch, {
-    cached = true,
-    reverse = reverse,
+    reverse = operation == 'unstage',
     recount = opts.recount,
   })
   if not ok then
@@ -307,9 +296,10 @@ end
 ---@return boolean
 local function mutate_hunk(bufnr, hunk, operation, opts)
   opts = opts or {}
-  local repo_root = get_buf_var(bufnr, 'diffs_repo_root')
+  local source = get_buf_var(bufnr, 'diffs_source')
+  local repo_root = source and source.repo_root
   if not repo_root then
-    notify('cannot mutate diff hunk without diffs_repo_root', vim.log.levels.ERROR)
+    notify('cannot mutate diff hunk without a source repository', vim.log.levels.ERROR)
     return false
   end
 
@@ -322,7 +312,7 @@ local function mutate_hunk(bufnr, hunk, operation, opts)
     return false
   end
 
-  local ok, err = checked_apply(repo_root, patch, operation, { recount = opts.recount })
+  local ok, err = apply(repo_root, patch, operation, { recount = opts.recount })
   if not ok then
     notify('failed to ' .. operation .. ' diff hunk: ' .. err, vim.log.levels.ERROR)
     return false

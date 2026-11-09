@@ -100,11 +100,11 @@ describe('git-backed diffs honor diffopt whitespace', function()
 
   it('splices whitespace flags into the review diff command', function()
     vim.o.diffopt = 'internal'
-    local plain = review.build_cmd({ repo_root = '/repo', exec_args = { 'HEAD' } })
+    local plain = review.build_cmd({ repo_root = '/repo', display = 'HEAD' })
     assert.is_false(vim.tbl_contains(plain, '--ignore-all-space'))
 
     vim.o.diffopt = 'internal,iwhiteall'
-    local ignored = review.build_cmd({ repo_root = '/repo', exec_args = { 'HEAD' } })
+    local ignored = review.build_cmd({ repo_root = '/repo', display = 'HEAD' })
     assert.is_true(vim.tbl_contains(ignored, '--ignore-all-space'))
   end)
 end)
@@ -199,12 +199,6 @@ describe('whitespace-only line classification', function()
   it('flags a blank-line-only change under iwhiteall', function()
     vim.o.diffopt = 'internal,iwhiteall'
     assert.are.same({ [1] = true, [2] = true }, diff.whitespace_only_lines({ '-  ', '+    ' }))
-  end)
-end)
-
-describe('diffopt change handler', function()
-  it('exposes on_diffopt_changed', function()
-    assert.are.equal('function', type(require('diffs.commands').on_diffopt_changed))
   end)
 end)
 

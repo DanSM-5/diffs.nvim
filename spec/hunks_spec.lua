@@ -20,7 +20,10 @@ end
 describe('diffs.hunks', function()
   describe('parse', function()
     it('builds hunk and line metadata for added, deleted, and context lines', function()
-      local parsed = hunks.parse(sample_lines(), diffspec.index_to_worktree('lua/foo.lua'))
+      local lines = sample_lines()
+      lines[6] = '--- removed'
+      lines[7] = '+++ added'
+      local parsed = hunks.parse(lines, diffspec.index_to_worktree('lua/foo.lua'))
 
       assert.are.equal(1, #parsed)
       assert.are.equal('lua/foo.lua', parsed[1].file)
@@ -299,7 +302,7 @@ describe('diffs.hunks', function()
       diff_buf = vim.api.nvim_create_buf(false, true)
       vim.api.nvim_buf_set_lines(diff_buf, 0, -1, false, lines)
       vim.api.nvim_buf_set_var(diff_buf, 'diffs_hunks', hunks.parse(lines, diff_spec))
-      vim.api.nvim_buf_set_var(diff_buf, 'diffs_repo_root', '/tmp/repo')
+      vim.api.nvim_buf_set_var(diff_buf, 'diffs_source', { repo_root = '/tmp/repo' })
       vim.cmd('split')
       diff_win = vim.api.nvim_get_current_win()
       vim.api.nvim_win_set_buf(diff_win, diff_buf)

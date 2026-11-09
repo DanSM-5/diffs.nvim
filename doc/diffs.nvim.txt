@@ -55,7 +55,7 @@ CONTENTS                                                 *diffs.nvim-contents*
 ==============================================================================
 REQUIREMENTS                                         *diffs.nvim-requirements*
 
-- Neovim 0.9.0+
+- Neovim 0.12.0+
 - Treesitter parsers for languages you want highlighted
 - Optional: the Treesitter `diff` parser for the best experience
 
@@ -68,8 +68,7 @@ With vim.pack (Neovim 0.12+): >lua
     })
 <
 
-Do not lazy load with `event`, `lazy`, `ft`, `config`, or `keys` — diffs.nvim
-lazy-loads itself.
+Do not lazy load with `event`, `lazy`, `ft`, `config`, or `keys`.
 
 NOTE: Load your colorscheme before diffs.nvim. With lazy.nvim, set `priority =
 1000` and `lazy = false` on your colorscheme plugin.
@@ -87,48 +86,15 @@ Configuration is done via `vim.g.diffs`. Set options before the plugin loads:
       view = {
         default_layout = 'unified',
         prefix = true,
-        change_bar = '▏',
-        rail_separator = '│',
       },
-      integrations = {
-        fugitive = false,
-        neogit = false,
-        neojj = false,
-        gitsigns = false,
-        committia = false,
-        telescope = false,
-      },
-      extra_filetypes = {},
+      integrations = {},
       highlights = {
         background = true,
         blend_alpha = 0.6,
         warn_max_lines = true,
-        context = {
-          enabled = true,
-          lines = 25,
-        },
-        treesitter = {
-          enabled = true,
-          max_lines = 500,
-        },
-        vim = {
-          enabled = true,
-          max_lines = 200,
-        },
-        intra = {
-          enabled = true,
-          algorithm = 'default',
-          max_lines = 500,
-        },
-        overrides = {},
+        vim = true,
       },
-      conflict = {
-        enabled = true,
-        disable_diagnostics = true,
-        show_virtual_text = true,
-        show_actions = false,
-        keymaps = false,
-      },
+      conflict = true,
     }
 <
 
@@ -158,70 +124,45 @@ Configuration is done via `vim.g.diffs`. Set options before the plugin loads:
                              When `highlights.background` is also enabled,
                              the overlay inherits the line's background color.
 
-        {change_bar}         (string, default: '▏')
-                             Glyph for changed-line bars in diffs.nvim-owned
-                             views. Colors come from `DiffsAddBar` and
-                             `DiffsDeleteBar`.
-
-        {rail_separator}     (string, default: '│')
-                             Glyph between the generated line-number area and
-                             diff text. Surrounding padding is managed
-                             internally.
-
-        {integrations}       (table, default: all false)
-                             Integration toggles. Each key accepts `true` or
-                             `false`. See |diffs.nvim-integrations|.
+        {integrations}       (table, default: {})
+                             List of enabled integration names, such as
+                             `{ 'fugitive', 'neogit' }`.
+                             See |diffs.nvim-integrations|.
                                                *diffs.nvim.IntegrationsConfig*
-                             Fields: ~
+                             Names: ~
 
-            {fugitive}       (boolean, default: false)
+            {fugitive}
                              Enable vim-fugitive support. See
                              |diffs.nvim-fugitive|.
 
-            {neogit}         (boolean, default: false)
+            {neogit}
                              Enable Neogit support. See |diffs.nvim-neogit|.
 
-            {neojj}          (boolean, default: false)
+            {neojj}
                              Enable neojj support. See |diffs.nvim-neojj|.
 
-            {gitsigns}       (boolean, default: false)
+            {gitsigns}
                              Enable gitsigns.nvim popup support. See
                              |diffs.nvim-gitsigns|.
 
-            {committia}      (boolean, default: false)
-                             Enable committia.vim diff-pane support. See
-                             |diffs.nvim-committia|.
-
-            {telescope}      (boolean, default: false)
+            {telescope}
                              Enable telescope.nvim preview support. See
                              |diffs.nvim-telescope|.
 
-            {difftastic}     (boolean|table, default: false)
+            {difftastic}
                              Enable structural diffing via the `difft` binary.
                              Use `{ args = {...} }` to forward flags. See
                              |diffs.nvim-difftastic|.
 
         {extra_filetypes}    (table, default: {})
-                             Additional filetypes to attach to, beyond the
-                             built-in `git`, `gitcommit`, and any enabled
-                             integration filetypes. Use this to enable
-                             highlighting in plain `.diff` / `.patch`
-                             files: >lua
-                                 vim.g.diffs = {
-                                   extra_filetypes = { 'diff' },
-                                 }
-<
-                             This also covers any other buffer (e.g.
-                             scratch preview buffers from pickers) that
-                             ends up with a registered filetype.
+                             Deprecated. See |diffs.nvim-extra-filetypes|.
 
         {highlights}         (table, default: see below)
                              Controls which highlight features are enabled.
                              See |diffs.nvim.Highlights| for fields.
 
-        {conflict}           (table, default: see below)
-                             Inline merge conflict resolution options.
-                             See |diffs.nvim.ConflictConfig| for fields.
+        {conflict}           (boolean|table, default: true)
+                             Highlight and resolve inline merge conflicts.
 
                                                        *diffs.nvim.Highlights*
     Highlights table fields: ~
@@ -241,45 +182,24 @@ Configuration is done via `vim.g.diffs`. Set options before the plugin loads:
                              highlighting is skipped because a hunk exceeds
                              {max_lines}. See |diffs.nvim-max-lines|.
 
-        {context}            (table, default: see below)
-                             Syntax parsing context options.
-                             See |diffs.nvim.ContextConfig| for fields.
-
         {treesitter}         (table, default: see below)
-                             Treesitter highlighting options.
+                             Treesitter highlighting limits.
                              See |diffs.nvim.TreesitterConfig| for fields.
 
-        {vim}                (table, default: see below)
+        {vim}                (boolean|table, default: true)
                              Vim syntax fallback highlighting options.
                              See |diffs.nvim.VimConfig| for fields.
 
-        {intra}              (table, default: see below)
-                             Character-level (intra-line) diff highlighting.
+        {intra}              (boolean|table, default: true)
+                             Boolean values are deprecated.
+                             See |diffs.nvim-diffopt|.
                              See |diffs.nvim.IntraConfig| for fields.
 
         {overrides}          (table, default: {})
-                             Map of highlight group names to highlight
-                             definitions (see `nvim_set_hl()`). Applied
-                             after all computed groups without `default`,
-                             so overrides always win over both computed
-                             defaults and colorscheme definitions.
-
-                                                    *diffs.nvim.ContextConfig*
-    Context config fields: ~
-        {enabled}            (boolean, default: true)
-                             Read surrounding working-tree code to improve
-                             syntax highlighting at hunk boundaries.
-
-        {lines}              (integer, default: 25)
-                             Max context lines to read in each direction.
-                             Files are read once per parse and cached across
-                             hunks in the same file.
+                             Deprecated. See |diffs.nvim-highlights|.
 
                                                  *diffs.nvim.TreesitterConfig*
     Treesitter config fields: ~
-        {enabled}            (boolean, default: true)
-                             Apply treesitter syntax highlighting to code.
-
         {max_lines}          (integer, default: 500)
                              Skip treesitter highlighting for hunks with more
                              highlighted lines (`+`/`-`) than this threshold.
@@ -288,12 +208,6 @@ Configuration is done via `vim.g.diffs`. Set options before the plugin loads:
 
                                                         *diffs.nvim.VimConfig*
     Vim config fields: ~
-        {enabled}            (boolean, default: true)
-                             Use vim syntax highlighting as fallback when no
-                             treesitter parser is available for a language.
-                             Slower than treesitter, but covers languages
-                             without a parser installed.
-
         {max_lines}          (integer, default: 200)
                              Skip vim syntax highlighting for hunks with more
                              highlighted lines (`+`/`-`) than this threshold.
@@ -301,21 +215,15 @@ Configuration is done via `vim.g.diffs`. Set options before the plugin loads:
 
                                                       *diffs.nvim.IntraConfig*
     Intra config fields: ~
-        {enabled}            (boolean, default: true)
-                             Enable intra-line diff highlighting within changed
-                             lines. When a line changes from `local x = 1`
-                             to `local x = 2`, only the `1`/`2` characters get
-                             an intense background overlay while the rest of the
-                             line keeps the softer line-level background. How
-                             much of the line is covered follows 'diffopt'
-                             `inline:`; see |diffs.nvim-inline|.
-
         {algorithm}          (string, default: 'default')
                              Diff algorithm for character-level analysis.
                              `'default'`: use `vim.diff()` with settings
                              inherited from `'diffopt'` (`algorithm` and
                              `linematch`). `'vscode'`: use libvscodediff FFI
                              (falls back to default if not available).
+                             libvscodediff support will be removed on
+                             30 November 2026. Remove `highlights.intra.algorithm`
+                             to use Neovim's diff.
 
         {max_lines}          (integer, default: 500)
                              Skip character-level highlighting for hunks with
@@ -362,7 +270,7 @@ diffs.nvim-owned views: ~
 
 |:Diff|, |:Diff-review|, split layouts, and Fugitive status maps create
 diffs.nvim-owned `diffs://` views. Ordinary `git`, `gitcommit`, `diff`,
-`extra_filetypes`, picker previews, and third-party integration buffers remain
+custom filetypes, picker previews, and third-party integration buffers remain
 highlight-only.
 
 :Diff [++layout=unified|stacked|split] [object]                        *:Diff*
@@ -371,6 +279,9 @@ highlight-only.
     for repository reviews.
     Without `++layout`, the layout comes from `view.default_layout`; an explicit
     option takes precedence. The default remains `unified`.
+
+    If `++layout` occurs more than once, the last value applies. Unknown layout
+    names use the unified layout.
 
     `++layout=unified` and `++layout=stacked` create generated `diffs://`
     buffers. Unified buffers include old and new line-number rails before the
@@ -495,9 +406,9 @@ Diff files: ~                                          *diffs.nvim-diff-files*
         :Diff files ++layout=stacked a.txt b.txt
 <
     The `++layout=unified` and `++layout=stacked` layouts and the |:vertical|
-    modifier apply as they do for |:Diff|. `++layout=split` is not supported for
-    two arbitrary files; use native diff mode (`nvim -d` or |:diffsplit|) for a
-    side-by-side comparison. The view is read-only, so the hunk-staging maps
+    modifier apply as they do for |:Diff|. Other layout values use unified.
+    Use native diff mode (`nvim -d` or |:diffsplit|) for a side-by-side comparison.
+    The view is read-only, so the hunk-staging maps
     (`do`/`dp`) are not available.
 
     Errors: ~
@@ -570,7 +481,15 @@ Paired-window behavior: ~                          *diffs.nvim-paired-windows*
     With a single ref, reviews the current repository state against that
     base ref. With `A...B`, reviews explicit target `B` against base `A`
     using merge-base semantics. With `A..B`, reviews explicit target `B`
-    against base `A` as a direct two-endpoint comparison.
+    against base `A` as a direct two-endpoint comparison. Two separate refs,
+    such as `:Diff review main feature`, also compare the two endpoints.
+    Additional revision arguments pass to Git.
+
+    Git resolves the revisions and reports invalid revisions. In `A..B` and
+    `A...B`, an omitted endpoint defaults to `HEAD`. If `A...B` has multiple
+    merge bases, Git selects the base for the comparison.
+    Tree expressions such as `HEAD~:src..HEAD:src` compare paths relative to
+    the selected trees.
 
     A current-state review (no explicit target) ends with an Untracked
     section listing files not yet tracked by git. Pass `++nountracked` to
@@ -593,6 +512,9 @@ Paired-window behavior: ~                          *diffs.nvim-paired-windows*
     Reloading with `:edit` refreshes the same review. If a `diffs://` window
     already exists in the current tabpage, the new diff replaces its buffer
     instead of creating another split.
+
+    Reloads require the source metadata stored when the plugin creates the
+    view. If that metadata is unavailable, reopen the view with |:Diff-review|.
 
     With `++layout=split`, |:Diff-review| opens one review file as a paired
     side-by-side diff instead of the full review map: the old/removed endpoint
@@ -634,8 +556,9 @@ Paired-window behavior: ~                          *diffs.nvim-paired-windows*
     file index; the location list holds the active file's hunks
     (`:lnext`/`:lprev`). A quickfix from another surface
     (such as an open review map) is left untouched, so `:cnext`/`:cprev` follow
-    that list. `]c`/`[c` navigate hunks within the active file across both panes,
-    and `q` closes the pair.
+    that list. If the review map is hidden, <CR> on its quickfix file entries
+    selects the file in the matching visible split review. `]c`/`[c` navigate
+    hunks within the active file across both panes, and `q` closes the pair.
 
     Prefix with |:vertical| to open the generated `unified` and `stacked`
     review maps in a vertical split (`:vertical Diff review`). As with |:Diff|,
@@ -657,8 +580,12 @@ Paired-window behavior: ~                          *diffs.nvim-paired-windows*
                        - `{base}`: review current repo state against `{base}`
                        - `{base}...{target}`: merge-base review of explicit
                          target `{target}` against base `{base}`
-                       - `{base}..{target}`: direct review of explicit target
-                         `{target}` against base `{base}`
+                       - `{base}..{target}` or `{base} {target}`: direct review
+                         of explicit target `{target}` against base `{base}`
+
+    If `++layout` occurs more than once, the last value applies. Unknown layout
+    names use the unified layout. Repeating `++nountracked` has no additional
+    effect.
 
     Completion covers `++layout=...`, `++nountracked`, and git refs.
 
@@ -784,18 +711,24 @@ Inline granularity: ~                                      *diffs.nvim-inline*
     above, so a plain `:set`, an unimpaired-style toggle, or an autocmd all
     work. There is no dedicated mapping.
 
-    `highlights.intra` stays orthogonal: `inline:` chooses the granularity,
-    `highlights.intra.algorithm` chooses the engine that finds the differences,
-    and `highlights.intra.enabled = false` turns the feature off regardless of
-    'diffopt'.
+                                                *diffs.nvim-diffopt*
+    Intra-line highlighting is controlled by |'diffopt'|.
 
-    Limitations: ~
-    - `inline:word` is produced by growing character-level spans to the word
-      boundaries they touch, not by re-diffing the line word by word. The
-      result matches Neovim's own `inline:word` rendering on ordinary source
-      lines, but the two are not guaranteed identical in every case.
-    - difftastic-rendered diffs keep their structural token spans; `inline:`
-      does not apply to them (see |diffs.nvim-difftastic|).
+    Disable intra-line highlighting: >lua
+        vim.opt.diffopt:remove({ 'inline:simple', 'inline:char', 'inline:word' })
+        vim.opt.diffopt:append('inline:none')
+<
+    To enable word-level highlighting when opening a diff buffer: >lua
+        vim.api.nvim_create_autocmd('FileType', {
+          pattern = { 'diff', 'git', 'gitcommit' },
+          callback = function()
+            vim.opt.diffopt:remove({ 'inline:none', 'inline:simple', 'inline:char' })
+            vim.opt.diffopt:append('inline:word')
+          end,
+        })
+<
+    'diffopt' is global: this changes all diff views. For attachment to `diff`
+    buffers, see |diffs.nvim-extra-filetypes|.
 
 ==============================================================================
 MAPPINGS                                                 *diffs.nvim-mappings*
@@ -855,6 +788,9 @@ vertical
                         Re-render the current `diffs://` buffer in place,
                         preserving the cursor and view. Useful after changing
                         'diffopt' directly. Comparable to |:diffupdate|.
+                        Generated diff buffers map <C-L> to this action,
+                        clear search highlighting, update native diffs, and
+                        redraw. Existing buffer-local <C-L> mappings are kept.
 
 Example configuration: >lua
     vim.keymap.set('n', '<leader>gd', '<Plug>(diffs-diff)')
@@ -944,37 +880,31 @@ Diff buffer mappings: ~
 ==============================================================================
 INTEGRATIONS                                         *diffs.nvim-integrations*
 
-diffs.nvim integrates with several plugins. There are two attachment patterns:
-
-Automatic: ~ Enable via config toggles. The plugin registers `FileType`
-autocmds for each integration's filetypes and attaches automatically.
+List the integrations to enable:
 >lua
     vim.g.diffs = {
-      integrations = {
-        fugitive = true,
-        neogit = true,
-        neojj = true,
-        gitsigns = true,
-        committia = true,
-      },
+      integrations = { 'fugitive', 'neogit', 'neojj', 'gitsigns' },
     }
 <
 
-Opt-in: ~ For filetypes not covered by a built-in integration, use
-`extra_filetypes` to attach to any buffer whose content looks like a diff.
->lua
-    vim.g.diffs = { extra_filetypes = { 'diff' } }
-<
+Opt-in: ~                                          *diffs.nvim-extra-filetypes*
 
-Plugin authors that render their own unified diff buffers should use this same
-path rather than depending on generated `diffs://` buffers or internal
-metadata; see |diffs.nvim-plugin-authors|.
+For other filetypes, register a FileType autocmd before opening the buffers.
+>lua
+    vim.api.nvim_create_autocmd('FileType', {
+      group = vim.api.nvim_create_augroup('MyDiffs', { clear = true }),
+      pattern = { 'diff', 'myplugin-diff' },
+      callback = function(event)
+        require('diffs').attach(event.buf)
+      end,
+    })
+<
 
 ------------------------------------------------------------------------------
 FUGITIVE                                                 *diffs.nvim-fugitive*
 
 Enable vim-fugitive (https://github.com/tpope/vim-fugitive) support: >lua
-    vim.g.diffs = { integrations = { fugitive = true } }
+    vim.g.diffs = { integrations = { 'fugitive' } }
 <
 
 `:Git` status and commit views receive treesitter syntax, line backgrounds,
@@ -1019,53 +949,33 @@ This status-row behavior is intentionally narrower than Fugitive
 `:Gdiffsplit`. It preserves the useful edge selection model while keeping
 `diffs://` buffers read-only, explicit, and owned by diffs.nvim.
 
-Configuration: ~
->lua
-    vim.g.diffs = {
-      integrations = {
-        fugitive = true,
-      },
-    }
-<
-    Use `fugitive = false` to disable. Status keymaps are fixed at `du` and
-    `dU`.
-
 ------------------------------------------------------------------------------
 NEOGIT                                                     *diffs.nvim-neogit*
 
 Enable Neogit (https://github.com/NeogitOrg/neogit) support: >lua
-    vim.g.diffs = { integrations = { neogit = true } }
+    vim.g.diffs = { integrations = { 'neogit' } }
 <
 
 Expanding a diff in a Neogit buffer (e.g., TAB on a file in the status view)
 applies treesitter syntax highlighting and intra-line diffs to the hunk lines.
 
-Configuration: ~
-    Use `neogit = false` to disable.
-
 ------------------------------------------------------------------------------
 NEOJJ                                                       *diffs.nvim-neojj*
 
 Enable neojj (https://github.com/NicholasZolton/neojj) support: >lua
-    vim.g.diffs = { integrations = { neojj = true } }
+    vim.g.diffs = { integrations = { 'neojj' } }
 <
 
 Expanding a diff in a neojj buffer (e.g., TAB on a file in the status view)
 applies treesitter syntax highlighting and intra-line diffs to the hunk lines.
-
-Configuration: ~
-    Use `neojj = false` to disable.
 
 ------------------------------------------------------------------------------
 GITSIGNS                                                 *diffs.nvim-gitsigns*
 
 Enable gitsigns.nvim (https://github.com/lewis6991/gitsigns.nvim) popup
 integration for blame hunk previews: >lua
-    vim.g.diffs = { integrations = { gitsigns = true } }
+    vim.g.diffs = { integrations = { 'gitsigns' } }
 <
-
-Configuration: ~
-    Use `gitsigns = false` to disable.
 
 `:Gitsigns blame_line full=true` popups receive treesitter syntax, line
 backgrounds, and intra-line diffs.
@@ -1076,25 +986,16 @@ interfere with the main decoration provider used for diff buffers.
 ------------------------------------------------------------------------------
 COMMITTIA                                               *diffs.nvim-committia*
 
-Enable committia.vim (https://github.com/rhysd/committia.vim) diff-pane
-support: >lua
-    vim.g.diffs = { integrations = { committia = true } }
-<
-
-Use `committia = false` to disable.
+Committia (https://github.com/rhysd/committia.vim) diff panes receive
+highlighting automatically.
 
 ------------------------------------------------------------------------------
 TELESCOPE                                               *diffs.nvim-telescope*
 
 Enable telescope.nvim (https://github.com/nvim-telescope/telescope.nvim)
 preview highlighting: >lua
-    vim.g.diffs = { integrations = { telescope = true } }
+    vim.g.diffs = { integrations = { 'telescope' } }
 <
-
-Telescope does not set `filetype=diff` on preview buffers — it calls
-`vim.treesitter.start(bufnr, "diff")` directly, so diffs.nvim's `FileType`
-autocmd never fires. This integration listens for the `User
-TelescopePreviewerLoaded` event and attaches to the preview buffer.
 
 Pickers that show diff content (e.g. `git_bcommits`, `git_status`) will
 receive treesitter syntax, line backgrounds, and intra-line diffs in the
@@ -1112,7 +1013,7 @@ Enable structural diffing via difftastic
 (https://github.com/Wilfred/difftastic). This integration is different from
 the others: difftastic is not a plugin whose buffers are decorated, but an
 external `difft` binary used as a structural diff engine. >lua
-    vim.g.diffs = { integrations = { difftastic = true } }
+    vim.g.diffs = { integrations = { 'difftastic' } }
     vim.g.diffs = { integrations = { difftastic = { args = { '--ignore-comments' } } } }
 <
 
@@ -1142,132 +1043,79 @@ emits an informational message and renders no token highlights. The 'diffopt'
 whitespace handling does not apply to a structural diff; such buffers are left
 unchanged.
 
-Run |:checkhealth| diffs to confirm `difft` is detected.
-
 ==============================================================================
 CONFLICT RESOLUTION                                      *diffs.nvim-conflict*
 
 diffs.nvim detects inline merge conflict markers (`<<<<<<<`/`=======`/
-`>>>>>>>`) in working files and provides highlighting and resolution keymaps.
+`>>>>>>>`) in working files and provides highlighting and resolution actions.
 Both standard and diff3 (`|||||||`) formats are supported.
 
 Conflict regions are detected automatically on `BufReadPost` and re-scanned on
 `TextChanged`. When all conflicts in a buffer are resolved, highlighting is
-removed and diagnostics are re-enabled.
+removed.
 
-Configuration: ~
-                                                   *diffs.nvim.ConflictConfig*
->lua
-    vim.g.diffs = {
-      conflict = {
-        enabled = true,
-        disable_diagnostics = true,
-        show_virtual_text = true,
-        show_actions = false,
-        keymaps = false,
+Buffer-local mappings: ~                      *diffs.nvim-conflict-keymaps*
+
+`conflict.keymaps` is deprecated and will be removed on 30 November 2026.
+Replace it with buffer-local mappings: >lua
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'DiffsConflictDetected',
+      callback = function(event)
+        local opts = { buffer = event.data.bufnr }
+        vim.keymap.set('n', 'co', '<Plug>(diffs-conflict-ours)', opts)
+        vim.keymap.set('n', 'ct', '<Plug>(diffs-conflict-theirs)', opts)
+        vim.keymap.set('n', 'cb', '<Plug>(diffs-conflict-both)', opts)
+        vim.keymap.set('n', 'c0', '<Plug>(diffs-conflict-none)', opts)
+        vim.keymap.set('n', ']x', '<Plug>(diffs-conflict-next)', opts)
+        vim.keymap.set('n', '[x', '<Plug>(diffs-conflict-prev)', opts)
+      end,
+    })
+<
+
+Diagnostic suppression: ~                  *diffs.nvim-conflict-diagnostics*
+
+Hide diagnostics while a buffer contains merge conflicts: >lua
+    vim.api.nvim_create_autocmd('User', {
+      pattern = {
+        'DiffsConflictDetected',
+        'DiffsConflictResolved',
+        'DiffsConflictDetached',
       },
-    }
+      callback = function(event)
+        local bufnr = event.data.bufnr
+        if event.match == 'DiffsConflictDetected' then
+          if vim.diagnostic.is_enabled({ bufnr = bufnr }) then
+            vim.b[bufnr].diffs_restore_diagnostics = true
+            vim.diagnostic.enable(false, { bufnr = bufnr })
+          end
+        elseif vim.b[bufnr].diffs_restore_diagnostics then
+          vim.b[bufnr].diffs_restore_diagnostics = nil
+          vim.diagnostic.enable(true, { bufnr = bufnr })
+        end
+      end,
+    })
 <
-    To opt in to buffer-local mappings, provide a table: >lua
-    vim.g.diffs = {
-      conflict = {
-        keymaps = {
-          ours = '<leader>co',
-          theirs = '<leader>ct',
-          both = '<leader>cb',
-          none = '<leader>c0',
-          next = ']x',
-          prev = '[x',
-        },
-      },
-    }
-<
-    Fields: ~
-        {enabled}            (boolean, default: true)
-                             Enable conflict marker detection and
-                             resolution. Set to `false` to disable
-                             entirely.
-
-        {disable_diagnostics} (boolean, default: true)
-                             Suppress LSP diagnostics on buffers with
-                             conflict markers. Markers produce syntax
-                             errors that clutter the diagnostic list.
-                             Diagnostics are re-enabled when all conflicts
-                             are resolved. Set `false` to leave
-                             diagnostics alone.
-
-        {show_virtual_text}  (boolean, default: true)
-                             Show `(current)`, `(base)`, and `(incoming)`
-                             labels at the end of `<<<<<<<`, `|||||||`, and
-                             `>>>>>>>` marker lines. The `(base)` label only
-                             appears in `diff3`/`zdiff3` conflicts, which
-                             include the `|||||||` ancestor section. Also
-                             controls hunk hints in merge diff views.
-
-        {format_virtual_text} (function|nil, default: nil)
-                             Custom formatter for virtual text labels.
-                             Receives `(side, keymap)` where `side` is
-                             `"ours"`, `"base"`, or `"theirs"` and `keymap`
-                             is the configured keymap string, or `false`
-                             (always `false` for `"base"`, which has no
-                             resolution keymap). Return a string (label text
-                             without parens) or `nil` to hide the label.
-                             Example: >lua
-                                 format_virtual_text = function(side, keymap)
-                                   if keymap then
-                                     return side .. ' [' .. keymap .. ']'
-                                   end
-                                   return side
-                                 end
-<
-
-        {show_actions}       (boolean, default: false)
-                             Show a codelens-style action line above each
-                             `<<<<<<<` marker listing available resolution
-                             keymaps. Renders as virtual lines using the
-                             `DiffsConflictActions` highlight group. Only
-                             configured keymaps appear.
-
-        {keymaps}            (table|false, default: false)
-                             Opt-in buffer-local keymaps for conflict
-                             resolution and navigation in conflicted
-                             working buffers and merge diff views. Pass a
-                             table to enable plugin-defined mappings.
-                             Unspecified fields remain disabled.
-
-                                                  *diffs.nvim.ConflictKeymaps*
-    Keymap fields: ~
-        {ours}               (string|false, default: false)
-                             Accept current (ours) change.
-
-        {theirs}             (string|false, default: false)
-                             Accept incoming (theirs) change.
-
-        {both}               (string|false, default: false)
-                             Accept both changes (ours then theirs).
-
-        {none}               (string|false, default: false)
-                             Reject both changes (delete entire block).
-
-        {next}               (string|false, default: false)
-                             Jump to next conflict marker. Wraps around.
-
-        {prev}               (string|false, default: false)
-                             Jump to previous conflict marker. Wraps
-                             around.
 
 User events: ~
+
+All events below include their target buffer number in `event.data.bufnr`.
+Conflict events identify the working buffer. `DiffsMergeReady` identifies the
+generated merge buffer.
+
+                                                       *DiffsConflictDetected*
+    DiffsConflictDetected   Fired when conflicts first appear in an attached
+                            buffer, including when undo restores markers.
+
                                                        *DiffsConflictResolved*
-    DiffsConflictResolved   Fired when the last conflict in a buffer is
-                            resolved. Useful for triggering custom actions
-                            (e.g., auto-staging the file). >lua
-                                vim.api.nvim_create_autocmd('User', {
-                                  pattern = 'DiffsConflictResolved',
-                                  callback = function()
-                                    print('all conflicts resolved!')
-                                  end,
-                                })
-<
+    DiffsConflictResolved   Fired when the last conflict in a buffer is resolved.
+
+                                                       *DiffsConflictDetached*
+    DiffsConflictDetached   Fired when conflict highlighting is explicitly
+                            detached from a buffer.
+
+                                                             *DiffsMergeReady*
+    DiffsMergeReady         Fired after a generated merge view is initialized
+                            or refreshed.
 
 ==============================================================================
 MERGE DIFF RESOLUTION                                       *diffs.nvim-merge*
@@ -1279,20 +1127,26 @@ ours (`git show :2:path`) vs theirs (`git show :3:path`) with full treesitter
 and intra-line highlighting. Revision comparisons such as `:Diff HEAD` keep
 rendering that revision against the conflicted worktree buffer.
 
-When `conflict.keymaps` is configured, those same conflict resolution mappings
-are available on the diff buffer. The corresponding |<Plug>(diffs-merge-ours)|
-family is documented in |diffs.nvim-mappings|. They resolve conflicts in the
-working file by matching diff hunks to conflict markers:
+The |<Plug>(diffs-merge-ours)| family resolves conflicts in the working file
+by matching diff hunks to conflict markers.
 
-- `co` replaces the conflict region with ours content
-- `ct` replaces the conflict region with theirs content
-- `cb` replaces with both (ours then theirs)
-- `c0` removes the conflict region entirely
-- `]c`/`[c` navigate between unresolved conflict hunks
+Set buffer-local mappings for merge views: >lua
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'DiffsMergeReady',
+      callback = function(event)
+        local opts = { buffer = event.data.bufnr }
+        vim.keymap.set('n', 'co', '<Plug>(diffs-merge-ours)', opts)
+        vim.keymap.set('n', 'ct', '<Plug>(diffs-merge-theirs)', opts)
+        vim.keymap.set('n', 'cb', '<Plug>(diffs-merge-both)', opts)
+        vim.keymap.set('n', 'c0', '<Plug>(diffs-merge-none)', opts)
+        vim.keymap.set('n', ']x', '<Plug>(diffs-merge-next)', opts)
+        vim.keymap.set('n', '[x', '<Plug>(diffs-merge-prev)', opts)
+      end,
+    })
+<
 
-Resolved hunks are marked with `(resolved)` virtual text. Hunks that
-correspond to auto-merged content (no conflict markers) show an informational
-notification and are left unchanged.
+Hunks that correspond to auto-merged content (no conflict markers) show an
+informational notification and are left unchanged.
 
 The working file buffer is modified in place; save it when ready. Inline
 conflict highlights (see |diffs.nvim-conflict|) are refreshed automatically
@@ -1311,8 +1165,8 @@ merged working file in Neovim:
 <
 
 When the file opens, diffs.nvim detects conflict markers automatically.
-Configure `conflict.keymaps` to enable buffer-local resolution mappings; see
-|diffs.nvim-conflict|. From a Git-unmerged file, |:Diff| can also open the
+For buffer-local resolution mappings, see |diffs.nvim-conflict-keymaps|.
+From a Git-unmerged file, |:Diff| can also open the
 generated ours-vs-theirs merge diff view documented above.
 
 Save and quit after resolving conflicts. Use `:cq` to abort.
@@ -1320,24 +1174,86 @@ Save and quit after resolving conflicts. Use `:cq` to abort.
 ==============================================================================
 API                                                           *diffs.nvim-api*
 
-attach({bufnr})                                          *diffs.nvim.attach()*
-    Attach highlighting to a buffer. Called automatically when the buffer's
+attach({bufnr}, {options})                               *diffs.nvim.attach()*
+    Attach highlighting to a buffer.  Called automatically when the buffer's
     filetype matches `git`, `gitcommit`, an enabled integration filetype,
-    or any entry in `extra_filetypes`.
+    or any entry in the deprecated `extra_filetypes` option.
+    Direct calls work with any filetype. For automatic attachment to other
+    filetypes, see |diffs.nvim-extra-filetypes|.
 
     Parameters: ~
-        {bufnr}  (integer, optional) Buffer number. Defaults to current buffer.
+        {bufnr}  (integer, optional) Buffer number. Omit or use 0 for current.
+        {options} (table, optional) ~
+                 • {hunks} (function, optional) Receives the buffer number.
+                   Returns |diffs.Hunk| tables in buffer order.
+                 • {intra} (boolean, optional) Set false to disable intra-line
+                   highlighting.  Omit for automatic Difftastic detection.
+
+    Pass {options} to replace an attachment.  Without it, repeated calls do
+    nothing.  The {hunks} callback runs on attachment and on redraw after edits
+    or |diffs.nvim.refresh()|.
+
+                                                                *diffs.Hunk*
+    Hunk fields: ~
+        {filename}       (string) Source filename.
+        {start_line}     (integer) One-based hunk header line.  Use 0 when the
+                         body starts on the first buffer line without a header.
+        {lines}          (string[]) Diff body, including diff prefixes.
+                         Element i is buffer line start_line + i (one-based).
+                         Exclude display columns before the diff prefixes.
+        {column_offset}  (integer, default: 0) Extra bytes before each prefix
+                         in the displayed buffer.
+        {prefix_width}   (integer, default: 1) Diff prefix width in bytes.
+        {quote_width}    (integer, default: 0) Quote prefix width in bytes.
+        {ft}             (string, optional) Vim syntax filetype.
+        {lang}           (string, optional) Treesitter parser language.
+        {header_start_line} (integer, optional) First file header line
+                         (one-based).
+        {header_lines}   (string[], optional) File header lines.
+        {header_context} (string, optional) Code after the hunk header.
+        {header_context_col} (integer, optional) Zero-based byte column of
+                         {header_context}, excluding {column_offset}.
+
+detach({bufnr})                                          *diffs.nvim.detach()*
+    Stop highlighting the buffer and clear its highlights.
+
+    Parameters: ~
+        {bufnr}  (integer, optional) Buffer number. Omit or use 0 for current.
 
 refresh({bufnr})                                        *diffs.nvim.refresh()*
-    Manually refresh highlighting for a buffer. Useful after external changes
-    or for debugging.
+    Refresh highlighting on the next redraw.  If supplied, the {hunks}
+    callback runs again even when the buffer text is unchanged.
 
     Parameters: ~
-        {bufnr}  (integer, optional) Buffer number. Defaults to current buffer.
+        {bufnr}  (integer, optional) Buffer number. Omit or use 0 for current.
+
+highlight_options()                          *diffs.nvim.highlight_options()*
+    Initialize highlight groups and return {hide_prefix} and {highlights}.
+    The {highlights.priorities} fields are {clear}, {syntax}, {line_bg},
+    and {char_bg}.
+
+diff_options()                                    *diffs.nvim.diff_options()*
+    Return options from 'diffopt': {algorithm}, {linematch}, {inline}, and
+    the whitespace flags {ignore_whitespace}, {ignore_whitespace_change},
+    {ignore_whitespace_change_at_eol}, and {ignore_blank_lines}.
+    Unset options are absent.  An absent {inline} means "simple".
+
+compute_intra_hunks({lines})                *diffs.nvim.compute_intra_hunks()*
+    Return {add_spans} and {del_spans} using 'diffopt', or nil when no spans apply.
+    {lines} contains diff body lines with one prefix byte per line.
+    Each span has a one-based {line} index into {lines}, and one-based byte
+    columns {col_start} and {col_end} after the prefix.  {col_end} is exclusive.
+
+whitespace_only_lines({lines})            *diffs.nvim.whitespace_only_lines()*
+    Return a table of one-based line indexes with value true for changes
+    ignored by the whitespace options in 'diffopt'.  {lines} has the same
+    format as |diffs.nvim.compute_intra_hunks()|.
 
                                                             *diffs.ReviewSpec*
 A `diffs.ReviewSpec` says what to review, as the arguments to |:Diff-review|
 do: ~
+    {args}       (string[], optional) Git revision arguments. Overrides {base},
+                 {target}, and {mode}.
     {base}       (string, optional) The ref to review against.
     {target}     (string, optional) The ref to review. Omit for the current
                  repository state.
@@ -1461,50 +1377,13 @@ select_review_file({bufnr})                  *diffs.nvim.select_review_file()*
     Parameters: ~
         {bufnr}  (integer, optional) Buffer number. Defaults to current buffer.
 
-------------------------------------------------------------------------------
-PLUGIN AUTHORS                                     *diffs.nvim-plugin-authors*
-
-For plugin-owned unified diff buffers, keep ownership of the buffer and
-lifecycle in the host plugin. Use a filetype listed in
-`vim.g.diffs.extra_filetypes`, optionally set `b:diffs_repo_root`, call
-|diffs.nvim.attach()| after writing the diff contents, and call
-|diffs.nvim.refresh()| after regenerating the buffer.
-
-Configuration: >lua
-    vim.g.diffs = {
-      extra_filetypes = { 'myplugin-diff' },
-    }
-< Example: >lua
-    local bufnr = vim.api.nvim_create_buf(false, true)
-
-    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, diff_lines)
-    vim.b[bufnr].diffs_repo_root = repo_root
-    vim.bo[bufnr].filetype = 'myplugin-diff'
-
-    require('diffs').attach(bufnr)
-<
-
-`b:diffs_repo_root` is the only supported `b:diffs_*` variable to set on
-external buffers. On its own review maps and review-split panes |diffs.nvim|
-also exposes a read-only `b:diffs_review` table with `display` and `layout`
-fields (`layout` is `"unified"`, `"stacked"`, or `"split"`), so statuslines
-and other plugins can detect and identify a review buffer without calling the
-API. Treat it as identity only; live position and the file list come from
-|diffs.nvim.review_current()| and |diffs.nvim.review_files()|. Other
-`b:diffs_*` variables, generated `diffs://` buffer names, hunk/spec/source
-metadata, quickfix/location-list `user_data`, and non-root `lua/diffs/`
-modules are internal unless documented here.
-
 ==============================================================================
 KNOWN LIMITATIONS                                     *diffs.nvim-limitations*
 
 Incomplete Syntax Context ~
                                                    *diffs.nvim-syntax-context*
-Treesitter parses each diff hunk in isolation. When `highlights.context` is
-enabled (the default), surrounding code is read from the working tree file and
-fed into the parser to improve accuracy at hunk boundaries. This helps when a
-hunk starts inside a table, function body, or loop. Hunks that start or end
-mid-expression may still produce imperfect highlights.
+Treesitter parses each diff hunk in isolation. Hunks that start or end
+mid-expression may produce imperfect highlights.
 
 Syntax Highlighting Flash ~
                                                             *diffs.nvim-flash*
@@ -1512,32 +1391,8 @@ When opening a fugitive buffer, there is an unavoidable visual "flash" where
 the buffer briefly shows fugitive's default diff highlighting before
 diffs.nvim applies its own highlights.
 
-Conflicting Diff Plugins ~
-                                                 *diffs.nvim-plugin-conflicts*
-Plugins that also own diff highlighting, sign columns, or conflict resolution
-can visually conflict with diffs.nvim. Common overlap points include
-diffview.nvim, mini.diff, gitsigns.nvim line highlights, and
-git-conflict.nvim. If you see visual conflicts, disable one plugin's
-overlapping diff features.
-
-Prefixless Diff Path Ambiguity ~
-                                                 *diffs.nvim-prefix-ambiguity*
-Diffs that diffs.nvim generates pin git's `a/` and `b/` path prefixes, so they
-are unaffected by `diff.mnemonicPrefix` or `diff.noprefix`. Diffs from other
-sources that diffs.nvim only highlights (fugitive, neogit, an opened patch)
-are parsed as they arrive. When such a diff was produced with `diff.noprefix`,
-a header like `diff --git path path` carries no prefix, and a real top-level
-directory named with a single letter (for example `a` or `i`) cannot be
-distinguished from a stripped prefix. In that narrow case the file may be
-mis-identified, which can degrade its syntax highlighting or hunk navigation.
-
 ==============================================================================
 HIGHLIGHT GROUPS                                       *diffs.nvim-highlights*
-
-diffs.nvim defines custom highlight groups with `default = true`. Colorschemes
-can override them before diffs.nvim loads, or users can override them with
-`highlights.overrides`.
-
 
 Diff and generated rail highlights: ~
                                                                   *DiffsClear*
@@ -1574,6 +1429,12 @@ Diff and generated rail highlights: ~
                                                               *DiffsDeleteBar*
     DiffsDeleteBar      Change bar for `-` lines in diffs.nvim-owned views.
 
+                                                               *DiffsAddCount*
+    DiffsAddCount       Added-line counts in the quickfix file list.
+
+                                                            *DiffsDeleteCount*
+    DiffsDeleteCount    Deleted-line counts in the quickfix file list.
+
                                                                 *DiffsAddText*
     DiffsAddText        Character-level background for changed characters
                         within `+` lines.
@@ -1606,10 +1467,6 @@ Conflict highlights: ~
                                                          *DiffsConflictBaseNr*
     DiffsConflictBaseNr Line number for base content lines (diff3).
 
-                                                        *DiffsConflictActions*
-    DiffsConflictActions Dimmed foreground (no bold) for the codelens-style
-                        action line shown when `show_actions` is true.
-
 Diff mode window highlights: ~ These are used for 'winhighlight' remapping in
 `&diff` windows.
 
@@ -1625,29 +1482,26 @@ Diff mode window highlights: ~ These are used for 'winhighlight' remapping in
                                                                *DiffsDiffText*
     DiffsDiffText       Background-only replacement for `DiffText`.
 
-To customize these in your colorscheme: >lua
-    vim.api.nvim_set_hl(0, 'DiffsAdd', { bg = '#2e4a3a' })
-    vim.api.nvim_set_hl(0, 'DiffsDiffDelete', { link = 'DiffDelete' })
-< Or via `highlights.overrides` in config: >lua
-    vim.g.diffs = {
-      highlights = {
-        overrides = {
-          DiffsAdd = { bg = '#2e4a3a' },
-          DiffsDiffDelete = { link = 'DiffDelete' },
-        },
-      },
-    }
+After diffs.nvim initializes, customize with |nvim_set_hl()| and
+|ColorScheme|: >lua
+    local function set_highlights()
+      vim.api.nvim_set_hl(0, 'DiffsAdd', { bg = '#2e4a3a' })
+      vim.api.nvim_set_hl(0, 'DiffsDiffDelete', { link = 'DiffDelete' })
+    end
+
+    vim.api.nvim_create_autocmd('ColorScheme', {
+      group = vim.api.nvim_create_augroup('MyDiffsHighlights', { clear = true }),
+      callback = function()
+        vim.schedule(set_highlights)
+      end,
+    })
+    vim.schedule(set_highlights)
 <
 
 ==============================================================================
 HEALTH CHECK                                               *diffs.nvim-health*
 
-Run `:checkhealth diffs` to verify your setup.
-
-Checks performed:
-- Neovim version >= 0.9.0
-- vim-fugitive is installed (optional)
-- libvscode_diff shared library is available (optional)
+Run `:checkhealth diffs` to check the required Neovim version (0.12.0+).
 
 ==============================================================================
 ACKNOWLEDGEMENTS                                 *diffs.nvim-acknowledgements*

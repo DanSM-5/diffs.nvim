@@ -172,20 +172,9 @@ describe('email-quoted diffs', function()
         hide_prefix = false,
         highlights = {
           background = true,
-          context = { enabled = false, lines = 0 },
-          treesitter = {
-            enabled = true,
-            max_lines = 500,
-          },
-          vim = {
-            enabled = false,
-            max_lines = 200,
-          },
-          intra = {
-            enabled = false,
-            algorithm = 'default',
-            max_lines = 500,
-          },
+          treesitter = { max_lines = 500 },
+          vim = false,
+          intra = false,
           priorities = {
             clear = 198,
             syntax = 199,
@@ -419,7 +408,7 @@ describe('email-quoted diffs', function()
         ns,
         hunk,
         default_opts({
-          highlights = { intra = { enabled = true, algorithm = 'default', max_lines = 500 } },
+          highlights = { intra = { algorithm = 'default', max_lines = 500 } },
         })
       )
 

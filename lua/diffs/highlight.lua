@@ -4,8 +4,6 @@ local dbg = require('diffs.log').dbg
 local diff = require('diffs.diff')
 local rails = require('diffs.rails')
 
-local default_change_bar = '▏'
-
 ---@param start_col integer?
 ---@param end_col integer?
 ---@param raw_len integer?
@@ -38,6 +36,7 @@ local vim_syntax_cache_limit = 128
 ---@field char_bg integer
 
 ---@class diffs.HunkHighlights: diffs.Highlights
+---@field treesitter diffs.TreesitterConfig|false
 ---@field priorities diffs.HighlightPriorities
 
 ---@type diffs.HighlightPriorities
@@ -114,26 +113,9 @@ end
 ---@param lang string
 ---@param context_lines? string[]
 ---@param priorities diffs.HighlightPriorities
----@param context_before? string[]
 ---@return integer
-local function highlight_text(
-  bufnr,
-  ns,
-  hunk,
-  col_offset,
-  text,
-  lang,
-  context_lines,
-  priorities,
-  context_before
-)
-  local prefix_count = 0
-  local parts = {}
-  if context_before and #context_before > 0 then
-    prefix_count = #context_before
-    parts[#parts + 1] = table.concat(context_before, '\n')
-  end
-  parts[#parts + 1] = text
+local function highlight_text(bufnr, ns, hunk, col_offset, text, lang, context_lines, priorities)
+  local parts = { text }
   if context_lines and #context_lines > 0 then
     parts[#parts + 1] = table.concat(context_lines, '\n')
   end
@@ -156,11 +138,10 @@ local function highlight_text(
 
   local extmark_count = 0
   local header_line = hunk.start_line - 1
-  local target_row = prefix_count
 
   for id, node, metadata in query:iter_captures(trees[1]:root(), parse_text) do
     local sr, sc, _, ec = node:range()
-    if sr == target_row then
+    if sr == 0 then
       local capture_name = '@' .. query.captures[id] .. '.' .. lang
 
       local buf_sr = header_line
@@ -185,15 +166,16 @@ end
 
 ---@class diffs.HunkOpts
 ---@field hide_prefix boolean
----@field change_bar string
 ---@field highlights diffs.HunkHighlights
 ---@field defer_vim_syntax? boolean
 ---@field syntax_only? boolean
+---@field intra? boolean
 
 ---@class diffs.HunkOptsOverride
 ---@field highlights? table
 ---@field defer_vim_syntax? boolean
 ---@field syntax_only? boolean
+---@field intra? boolean
 
 ---@param config diffs.Config
 ---@param overrides? diffs.HunkOptsOverride
@@ -204,7 +186,6 @@ function M.hunk_opts(config, overrides)
   })
   local opts = {
     hide_prefix = not config.view.prefix,
-    change_bar = config.view.change_bar,
     highlights = highlights,
   }
   if not overrides then
@@ -230,7 +211,8 @@ end
 function M.highlight_hunk_prefixes(bufnr, ns, hunk, opts)
   local p = opts.highlights.priorities
   local pw = hunk.prefix_width or 1
-  local qw = hunk.quote_width or 0
+  local offset = hunk.column_offset or 0
+  local qw = (hunk.quote_width or 0) + offset
   local extmark_count = 0
 
   for i, line in ipairs(hunk.lines) do
@@ -251,10 +233,6 @@ function M.highlight_hunk_prefixes(bufnr, ns, hunk, opts)
   return extmark_count
 end
 
----@class diffs.TSContext
----@field before string[]?
----@field after string[]?
-
 ---@param bufnr integer
 ---@param ns integer
 ---@param code_lines string[]
@@ -264,7 +242,6 @@ end
 ---@param covered_lines? table<integer, true>
 ---@param priorities diffs.HighlightPriorities
 ---@param force_high_priority? boolean
----@param context? diffs.TSContext
 ---@return integer
 local function highlight_treesitter(
   bufnr,
@@ -275,34 +252,9 @@ local function highlight_treesitter(
   col_offset,
   covered_lines,
   priorities,
-  force_high_priority,
-  context
+  force_high_priority
 )
-  local prefix_count = 0
-  local parse_lines = code_lines
-  if context then
-    local before = context.before
-    local after = context.after
-    if (before and #before > 0) or (after and #after > 0) then
-      parse_lines = {}
-      if before then
-        prefix_count = #before
-        for _, l in ipairs(before) do
-          parse_lines[#parse_lines + 1] = l
-        end
-      end
-      for _, l in ipairs(code_lines) do
-        parse_lines[#parse_lines + 1] = l
-      end
-      if after then
-        for _, l in ipairs(after) do
-          parse_lines[#parse_lines + 1] = l
-        end
-      end
-    end
-  end
-
-  local code = table.concat(parse_lines, '\n')
+  local code = table.concat(code_lines, '\n')
   if code == '' then
     return 0
   end
@@ -332,8 +284,6 @@ local function highlight_treesitter(
       if capture ~= 'spell' and capture ~= 'nospell' then
         local capture_name = '@' .. capture .. '.' .. tree_lang
         local sr, sc, er, ec = node:range()
-        sr = sr - prefix_count
-        er = er - prefix_count
 
         local buf_sr = line_map[sr]
         if buf_sr then
@@ -448,7 +398,7 @@ local function apply_vim_syntax_spans(
   leading_offset = leading_offset or 0
 
   local hunk_line_count = #hunk.lines
-  local col_off = (hunk.prefix_width or 1) + (hunk.quote_width or 0) - 1
+  local col_off = (hunk.prefix_width or 1) + (hunk.quote_width or 0) + (hunk.column_offset or 0) - 1
   local extmark_count = 0
   for _, span in ipairs(spans) do
     local adj = span.line - leading_offset
@@ -537,12 +487,14 @@ end
 function M.highlight_hunk(bufnr, ns, hunk, opts)
   local p = opts.highlights.priorities
   local pw = hunk.prefix_width or 1
-  local qw = hunk.quote_width or 0
-  local use_ts = hunk.lang and opts.highlights.treesitter.enabled
-  local use_vim = not use_ts and hunk.ft and opts.highlights.vim.enabled
+  local offset = hunk.column_offset or 0
+  local qw = (hunk.quote_width or 0) + offset
+  local use_ts = hunk.lang and opts.highlights.treesitter
+  local use_vim = not use_ts and hunk.ft and opts.highlights.vim
 
-  local max_lines = use_ts and opts.highlights.treesitter.max_lines or opts.highlights.vim.max_lines
   if use_ts or use_vim then
+    local max_lines = use_ts and opts.highlights.treesitter.max_lines
+      or opts.highlights.vim.max_lines
     local hl_count = 0
     for _, line in ipairs(hunk.lines) do
       local c = line:sub(1, 1)
@@ -601,48 +553,21 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
       end
     end
 
-    local ts_context = nil
-    if opts.highlights.context.enabled and (hunk.context_before or hunk.context_after) then
-      ts_context = { before = hunk.context_before, after = hunk.context_after }
-    end
-
-    extmark_count = highlight_treesitter(
-      bufnr,
-      ns,
-      new_code,
-      hunk.lang,
-      new_map,
-      pw + qw,
-      covered_lines,
-      p,
-      nil,
-      ts_context
-    )
+    extmark_count =
+      highlight_treesitter(bufnr, ns, new_code, hunk.lang, new_map, pw + qw, covered_lines, p)
     extmark_count = extmark_count
-      + highlight_treesitter(
-        bufnr,
-        ns,
-        old_code,
-        hunk.lang,
-        old_map,
-        pw + qw,
-        covered_lines,
-        p,
-        nil,
-        ts_context
-      )
+      + highlight_treesitter(bufnr, ns, old_code, hunk.lang, old_map, pw + qw, covered_lines, p)
 
     if hunk.header_context and hunk.header_context_col then
       local header_extmarks = highlight_text(
         bufnr,
         ns,
         hunk,
-        hunk.header_context_col,
+        hunk.header_context_col + offset,
         hunk.header_context,
         hunk.lang,
         new_code,
-        p,
-        hunk.context_before
+        p
       )
       if header_extmarks > 0 then
         dbg('header %s:%d applied %d extmarks', hunk.filename, hunk.start_line, header_extmarks)
@@ -666,7 +591,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
     hunk.header_start_line
     and hunk.header_lines
     and #hunk.header_lines > 0
-    and opts.highlights.treesitter.enabled
+    and opts.highlights.treesitter
   then
     ---@type table<integer, integer>
     local header_map = {}
@@ -688,7 +613,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
   end
 
   local at_raw_line
-  if (qw > 0 or pw > 1) and opts.highlights.treesitter.enabled then
+  if hunk.start_line > 0 and (qw > 0 or pw > 1) and opts.highlights.treesitter then
     local at_buf_line = hunk.start_line - 1
     at_raw_line = vim.api.nvim_buf_get_lines(bufnr, at_buf_line, at_buf_line + 1, false)[1]
   end
@@ -696,11 +621,11 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
   ---@type diffs.IntraChanges?
   local intra = nil
   local intra_cfg = opts.highlights.intra
-  local difft_active = vim.b[bufnr].diffs_difft_active == true
+  local difft_active = opts.intra == false
+    or (opts.intra == nil and vim.b[bufnr].diffs_difft_active == true)
   if
     not opts.syntax_only
     and intra_cfg
-    and intra_cfg.enabled
     and not difft_active
     and pw == 1
     and (hunk._hl_line_count or #hunk.lines) <= intra_cfg.max_lines
@@ -712,7 +637,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
     else
       dbg('intra result: nil (no change groups)')
     end
-  elseif intra_cfg and not intra_cfg.enabled then
+  elseif not intra_cfg then
     dbg('intra disabled by config')
   elseif intra_cfg and (hunk._hl_line_count or #hunk.lines) > intra_cfg.max_lines then
     dbg(
@@ -755,11 +680,11 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
     and hunk.header_start_line
     and hunk.header_lines
     and #hunk.header_lines > 0
-    and opts.highlights.treesitter.enabled
+    and opts.highlights.treesitter
   then
     for i = 0, #hunk.header_lines - 1 do
       local buf_line = hunk.header_start_line - 1 + i
-      pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
+      pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
         end_col = #hunk.header_lines[i + 1] + qw,
         hl_group = 'DiffsClear',
         priority = p.clear,
@@ -792,12 +717,12 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
 
   if (qw > 0 or pw > 1) and at_raw_line then
     local at_buf_line = hunk.start_line - 1
-    pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, at_buf_line, 0, {
+    pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, at_buf_line, offset, {
       end_col = #at_raw_line,
       hl_group = 'DiffsClear',
       priority = p.clear,
     })
-    if opts.highlights.treesitter.enabled then
+    if opts.highlights.treesitter then
       pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, at_buf_line, qw, {
         end_col = #at_raw_line,
         hl_group = '@attribute.diff',
@@ -808,8 +733,8 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
 
   if use_ts and hunk.header_context and hunk.header_context_col then
     local header_line = hunk.start_line - 1
-    pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, header_line, hunk.header_context_col, {
-      end_col = hunk.header_context_col + #hunk.header_context,
+    pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, header_line, hunk.header_context_col + offset, {
+      end_col = hunk.header_context_col + offset + #hunk.header_context,
       hl_group = 'DiffsClear',
       priority = p.clear,
     })
@@ -848,7 +773,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
     if not opts.syntax_only then
       if opts.hide_prefix and (not hunk.rail_width or is_diff_line) then
         local virt_hl = (opts.highlights.background and bg_hl) or nil
-        local rail_width = hunk.rail_width or 0
+        local rail_width = (hunk.rail_width or 0) + offset
         local hide_width = math.max(0, pw + qw - rail_width)
         if hide_width > 0 then
           pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, rail_width, {
@@ -866,7 +791,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
         if raw_len and prefix_end > raw_len then
           prefix_end = raw_len
         end
-        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
+        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
           end_col = prefix_end,
           hl_group = 'DiffsClear',
           priority = p.clear,
@@ -876,15 +801,14 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
           if raw_len and rail_end > raw_len then
             rail_end = raw_len
           end
-          pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
+          pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
             end_col = rail_end,
             hl_group = 'DiffsRail',
             priority = p.syntax,
           })
 
           local rail_style = hunk.rail_style or 'dual'
-          local rail_number_ranges =
-            rails.number_ranges(hunk.rail_width, hunk.rail_separator_width, rail_style)
+          local rail_number_ranges = rails.number_ranges(hunk.rail_width, rail_style)
           if rail_number_ranges then
             for _, range in ipairs(rail_number_ranges) do
               local nr_start, nr_end = clamp_cols(range.start, range.finish, raw_len)
@@ -936,7 +860,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
           end
         end
       elseif opts.highlights.background and is_diff_line then
-        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
+        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
           end_col = 1,
           hl_group = prefix_hl,
           priority = p.syntax,
@@ -944,8 +868,8 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
       end
 
       if hunk.rail_width and is_diff_line and opts.highlights.background and not dehl then
-        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
-          virt_text = { { opts.change_bar or default_change_bar, bar_hl } },
+        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
+          virt_text = { { '▏', bar_hl } },
           virt_text_pos = 'overlay',
           hl_mode = 'replace',
           priority = p.char_bg + 10,
@@ -953,7 +877,7 @@ function M.highlight_hunk(bufnr, ns, hunk, opts)
       end
 
       if opts.highlights.background and is_diff_line then
-        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, 0, {
+        pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, buf_line, offset, {
           end_row = buf_line + 1,
           end_col = 0,
           hl_group = bg_hl,

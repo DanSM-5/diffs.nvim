@@ -6,33 +6,15 @@ local runtime = require('diffs.runtime')
 
 describe('diffs.difftastic', function()
   describe('config', function()
-    it('accepts integrations.difftastic = true', function()
-      assert.has_no.errors(function()
-        config.new({ integrations = { difftastic = true } })
-      end)
+    it('accepts difftastic in integration lists and boolean maps', function()
+      for _, integrations in ipairs({ { 'difftastic' }, { difftastic = true } }) do
+        assert.is_true(config.new({ integrations = integrations }).integrations.difftastic)
+      end
     end)
 
     it('accepts a table with args', function()
       assert.has_no.errors(function()
         config.new({ integrations = { difftastic = { args = { '--ignore-comments' } } } })
-      end)
-    end)
-
-    it('rejects a non-boolean/table value', function()
-      assert.has.errors(function()
-        config.new({ integrations = { difftastic = 42 } })
-      end)
-    end)
-
-    it('rejects args that is not a list', function()
-      assert.has.errors(function()
-        config.new({ integrations = { difftastic = { args = 'nope' } } })
-      end)
-    end)
-
-    it('rejects args with non-string elements', function()
-      assert.has.errors(function()
-        config.new({ integrations = { difftastic = { args = { 123, '--flag' } } } })
       end)
     end)
 

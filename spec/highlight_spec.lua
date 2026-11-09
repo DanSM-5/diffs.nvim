@@ -9,26 +9,25 @@ describe('highlight', function()
       local opts = highlight.hunk_opts(config.new({ view = { prefix = false } }))
 
       assert.is_true(opts.hide_prefix)
-      assert.are.equal('▏', opts.change_bar)
       assert.are.same(
         { clear = 198, syntax = 199, line_bg = 200, char_bg = 201 },
         opts.highlights.priorities
       )
-      assert.is_true(opts.highlights.treesitter.enabled)
-      assert.is_true(opts.highlights.vim.enabled)
+      assert.is_table(opts.highlights.treesitter)
+      assert.is_table(opts.highlights.vim)
     end)
 
     it('applies highlight overrides without mutating config', function()
       local cfg = config.new()
       local opts = highlight.hunk_opts(cfg, {
         highlights = {
-          treesitter = { enabled = false },
+          treesitter = false,
         },
         defer_vim_syntax = true,
       })
 
-      assert.is_false(opts.highlights.treesitter.enabled)
-      assert.is_true(cfg.highlights.treesitter.enabled)
+      assert.is_false(opts.highlights.treesitter)
+      assert.is_table(cfg.highlights.treesitter)
       assert.is_true(opts.defer_vim_syntax)
       assert.is_nil(cfg.highlights.priorities)
       assert.are.same(
@@ -78,20 +77,9 @@ describe('highlight', function()
         hide_prefix = false,
         highlights = {
           background = false,
-          context = { enabled = false, lines = 0 },
-          treesitter = {
-            enabled = true,
-            max_lines = 500,
-          },
-          vim = {
-            enabled = false,
-            max_lines = 200,
-          },
-          intra = {
-            enabled = false,
-            algorithm = 'default',
-            max_lines = 500,
-          },
+          treesitter = { max_lines = 500 },
+          vim = false,
+          intra = false,
           priorities = {
             clear = 198,
             syntax = 199,
@@ -100,16 +88,12 @@ describe('highlight', function()
           },
         },
       }
-      opts.change_bar = '▏'
       if overrides then
         if overrides.highlights then
           opts.highlights = vim.tbl_deep_extend('force', opts.highlights, overrides.highlights)
         end
         if overrides.hide_prefix ~= nil then
           opts.hide_prefix = overrides.hide_prefix
-        end
-        if overrides.change_bar ~= nil then
-          opts.change_bar = overrides.change_bar
         end
       end
       return opts
@@ -613,7 +597,7 @@ describe('highlight', function()
           bufnr,
           ns,
           hunk,
-          default_opts({ highlights = { background = true, treesitter = { enabled = false } } })
+          default_opts({ highlights = { background = true, treesitter = false } })
         )
 
         local last_body_row = hunk.start_line + #hunk.lines - 1
@@ -659,7 +643,7 @@ describe('highlight', function()
           bufnr,
           ns,
           hunk,
-          default_opts({ highlights = { background = true, treesitter = { enabled = false } } })
+          default_opts({ highlights = { background = true, treesitter = false } })
         )
 
         local last_body_row = hunk.start_line + #hunk.lines - 1
@@ -708,7 +692,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { background = true, treesitter = { enabled = false } } })
+        default_opts({ highlights = { background = true, treesitter = false } })
       )
 
       local last_body_row = hunk.start_line + #hunk.lines - 1
@@ -745,7 +729,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { treesitter = { enabled = false }, background = true } })
+        default_opts({ highlights = { treesitter = false, background = true } })
       )
 
       local extmarks = get_extmarks(bufnr)
@@ -779,7 +763,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { background = true, treesitter = { enabled = false } } })
+        default_opts({ highlights = { background = true, treesitter = false } })
       )
 
       local extmarks = get_extmarks(bufnr)
@@ -824,10 +808,9 @@ describe('highlight', function()
         hunk,
         default_opts({
           hide_prefix = true,
-          change_bar = '┃',
           highlights = {
             background = true,
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -839,7 +822,7 @@ describe('highlight', function()
           local group = d.virt_text[1][2]
           if group == 'DiffsAddBar' or group == 'DiffsDeleteBar' then
             bars[mark[2]] = group
-            assert.are.equal('┃', d.virt_text[1][1])
+            assert.are.equal('▏', d.virt_text[1][1])
             assert.are.equal(0, mark[3])
           end
         end
@@ -850,11 +833,11 @@ describe('highlight', function()
       delete_buffer(bufnr)
     end)
 
-    it('uses custom rail separator width for generated rails', function()
+    it('highlights generated rail numbers', function()
       local bufnr = create_buffer({
-        '      | @@ -1,1 +1,1 @@',
-        '  1   | -old',
-        '    1 | +new',
+        '      │ @@ -1,1 +1,1 @@',
+        '  1   │ -old',
+        '    1 │ +new',
       })
 
       local hunk = {
@@ -863,9 +846,8 @@ describe('highlight', function()
         start_line = 1,
         lines = { '-old', '+new' },
         prefix_width = 1,
-        quote_width = 8,
-        rail_width = 8,
-        rail_separator_width = 3,
+        quote_width = 10,
+        rail_width = 10,
       }
 
       highlight.highlight_hunk(
@@ -876,7 +858,7 @@ describe('highlight', function()
           hide_prefix = true,
           highlights = {
             background = true,
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -894,8 +876,8 @@ describe('highlight', function()
       end
 
       assert.are.same({
-        { row = 1, col = 0, end_col = 8 },
-        { row = 2, col = 0, end_col = 8 },
+        { row = 1, col = 0, end_col = 10 },
+        { row = 2, col = 0, end_col = 10 },
       }, rail_marks)
       assert.are.same({
         { row = 1, col = 2, end_col = 3 },
@@ -931,7 +913,7 @@ describe('highlight', function()
           hide_prefix = true,
           highlights = {
             background = true,
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -1003,7 +985,6 @@ describe('highlight', function()
         prefix_width = 1,
         quote_width = info.prefix_width,
         rail_width = info.prefix_width,
-        rail_separator_width = info.separator_width,
         rail_style = info.style,
       }
 
@@ -1013,7 +994,7 @@ describe('highlight', function()
         hunk,
         default_opts({
           highlights = {
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -1068,7 +1049,6 @@ describe('highlight', function()
         prefix_width = 1,
         quote_width = info.prefix_width,
         rail_width = info.prefix_width,
-        rail_separator_width = info.separator_width,
         rail_style = info.style,
       }
 
@@ -1080,7 +1060,7 @@ describe('highlight', function()
           hide_prefix = true,
           highlights = {
             background = true,
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -1127,7 +1107,7 @@ describe('highlight', function()
           hide_prefix = true,
           highlights = {
             background = true,
-            treesitter = { enabled = false },
+            treesitter = false,
           },
         })
       )
@@ -1198,7 +1178,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { background = true, treesitter = { enabled = false } } })
+        default_opts({ highlights = { background = true, treesitter = false } })
       )
 
       local extmarks = get_extmarks(bufnr)
@@ -1215,7 +1195,7 @@ describe('highlight', function()
       delete_buffer(bufnr)
     end)
 
-    it('applies vim syntax extmarks when vim.enabled and no TS parser', function()
+    it('applies vim syntax extmarks with Vim syntax and no TS parser', function()
       local orig_synID = vim.fn.synID
       local orig_synIDtrans = vim.fn.synIDtrans
       local orig_synIDattr = vim.fn.synIDattr
@@ -1247,7 +1227,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { vim = { enabled = true } } })
+        default_opts({ highlights = { vim = { max_lines = 200 } } })
       )
 
       vim.fn.synID = orig_synID
@@ -1266,7 +1246,7 @@ describe('highlight', function()
       delete_buffer(bufnr)
     end)
 
-    it('uses cached vim syntax extmarks when defer_vim_syntax enabled', function()
+    it('keeps cached Vim syntax and schedules diff headers', function()
       local orig_synID = vim.fn.synID
       local orig_synIDtrans = vim.fn.synIDtrans
       local orig_synIDattr = vim.fn.synIDattr
@@ -1283,12 +1263,14 @@ describe('highlight', function()
       highlight._test.clear_vim_syntax_cache()
 
       local warm_bufnr = create_buffer({
+        'diff --git a/video.txt b/video.txt',
         '@@ -1,1 +1,2 @@',
         ' alpha',
         '+beta',
       })
 
       local cached_bufnr = create_buffer({
+        'diff --git a/video.txt b/video.txt',
         '@@ -1,1 +1,2 @@',
         ' alpha',
         '+beta',
@@ -1298,7 +1280,7 @@ describe('highlight', function()
         filename = 'video.txt',
         ft = 'text',
         lang = nil,
-        start_line = 1,
+        start_line = 2,
         lines = { ' alpha', '+beta' },
       }
 
@@ -1306,14 +1288,14 @@ describe('highlight', function()
         warm_bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { treesitter = { enabled = false }, vim = { enabled = true } } })
+        default_opts({ highlights = { treesitter = false, vim = { max_lines = 200 } } })
       )
 
       local opts = default_opts({
-        highlights = { treesitter = { enabled = false }, vim = { enabled = true } },
+        highlights = { treesitter = false, vim = { max_lines = 200 } },
       })
       opts.defer_vim_syntax = true
-      highlight.highlight_hunk(cached_bufnr, ns, hunk, opts)
+      local _, cache_hit = highlight.highlight_hunk(cached_bufnr, ns, hunk, opts)
 
       vim.fn.synID = orig_synID
       vim.fn.synIDtrans = orig_synIDtrans
@@ -1328,6 +1310,17 @@ describe('highlight', function()
         end
       end
       assert.is_true(has_syntax_hl)
+      assert.is_true(cache_hit)
+
+      local cache = require('diffs.runtime.cache').new({ ns = ns, get_config = config.new })
+      assert.is_false(cache:needs_syntax(hunk, cache_hit))
+      hunk.header_start_line = 1
+      hunk.header_lines = { 'diff --git a/video.txt b/video.txt' }
+      assert.is_true(cache:needs_syntax(hunk, cache_hit))
+      hunk.ft = nil
+      assert.is_true(cache:needs_syntax(hunk, cache_hit))
+      assert.are.same({ hunk }, cache:collect_syntax_hunks({ hunk }))
+
       delete_buffer(warm_bufnr)
       delete_buffer(cached_bufnr)
       highlight._test.clear_vim_syntax_cache()
@@ -1354,7 +1347,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { vim = { enabled = true, max_lines = 200 } } })
+        default_opts({ highlights = { vim = { max_lines = 200 } } })
       )
 
       local extmarks = get_extmarks(bufnr)
@@ -1381,7 +1374,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { vim = { enabled = true }, background = true } })
+        default_opts({ highlights = { vim = { max_lines = 200 }, background = true } })
       )
 
       local extmarks = get_extmarks(bufnr)
@@ -1428,7 +1421,7 @@ describe('highlight', function()
         bufnr,
         ns,
         hunk,
-        default_opts({ highlights = { vim = { enabled = true } } })
+        default_opts({ highlights = { vim = { max_lines = 200 } } })
       )
 
       vim.fn.synID = orig_synID
@@ -1444,39 +1437,6 @@ describe('highlight', function()
         end
       end
       assert.is_true(has_clear)
-      delete_buffer(bufnr)
-    end)
-
-    it('uses hl_group with hl_eol for line backgrounds', function()
-      local bufnr = create_buffer({
-        '@@ -1,2 +1,1 @@',
-        '-local x = 1',
-        '+local y = 2',
-      })
-
-      local hunk = {
-        filename = 'test.lua',
-        lang = 'lua',
-        start_line = 1,
-        lines = { '-local x = 1', '+local y = 2' },
-      }
-
-      highlight.highlight_hunk(
-        bufnr,
-        ns,
-        hunk,
-        default_opts({ highlights = { background = true } })
-      )
-
-      local extmarks = get_extmarks(bufnr)
-      local found = false
-      for _, mark in ipairs(extmarks) do
-        local d = mark[4]
-        if d and (d.hl_group == 'DiffsAdd' or d.hl_group == 'DiffsDelete') then
-          found = true
-        end
-      end
-      assert.is_true(found)
       delete_buffer(bufnr)
     end)
 
@@ -1502,7 +1462,7 @@ describe('highlight', function()
         ns,
         hunk,
         default_opts({
-          highlights = { intra = { enabled = true, algorithm = 'default', max_lines = 500 } },
+          highlights = { intra = { algorithm = 'default', max_lines = 500 } },
         })
       )
 
@@ -1544,7 +1504,7 @@ describe('highlight', function()
         ns,
         hunk,
         default_opts({
-          highlights = { intra = { enabled = true, algorithm = 'default', max_lines = 500 } },
+          highlights = { intra = { algorithm = 'default', max_lines = 500 } },
         })
       )
 
@@ -1581,7 +1541,7 @@ describe('highlight', function()
         default_opts({
           highlights = {
             background = true,
-            intra = { enabled = true, algorithm = 'default', max_lines = 500 },
+            intra = { algorithm = 'default', max_lines = 500 },
           },
         })
       )
@@ -1835,7 +1795,7 @@ describe('highlight', function()
         ns,
         hunk,
         default_opts({
-          highlights = { intra = { enabled = true, algorithm = 'default', max_lines = 500 } },
+          highlights = { intra = { algorithm = 'default', max_lines = 500 } },
         })
       )
 
@@ -1992,17 +1952,17 @@ describe('highlight', function()
 
       local fast = default_opts({
         highlights = {
-          treesitter = { enabled = false },
+          treesitter = false,
           background = true,
-          intra = { enabled = true, algorithm = 'default', max_lines = 500 },
+          intra = { algorithm = 'default', max_lines = 500 },
         },
       })
 
       local syntax = default_opts({
         highlights = {
-          treesitter = { enabled = true },
+          treesitter = { max_lines = 500 },
           background = true,
-          intra = { enabled = true, algorithm = 'default', max_lines = 500 },
+          intra = { algorithm = 'default', max_lines = 500 },
         },
       })
       syntax.syntax_only = true
@@ -2048,14 +2008,14 @@ describe('highlight', function()
 
       local fast = default_opts({
         highlights = {
-          treesitter = { enabled = false },
+          treesitter = false,
           background = true,
         },
       })
 
       local syntax = default_opts({
         highlights = {
-          treesitter = { enabled = true },
+          treesitter = { max_lines = 500 },
           background = true,
         },
       })
@@ -2110,9 +2070,8 @@ describe('highlight', function()
         hide_prefix = false,
         highlights = {
           background = false,
-          context = { enabled = false, lines = 0 },
-          treesitter = { enabled = true, max_lines = 500 },
-          vim = { enabled = false, max_lines = 200 },
+          treesitter = { max_lines = 500 },
+          vim = false,
           priorities = { clear = 198, syntax = 199, line_bg = 200, char_bg = 201 },
         },
       }
@@ -2694,9 +2653,8 @@ describe('highlight', function()
         hide_prefix = false,
         highlights = {
           background = false,
-          context = { enabled = false, lines = 0 },
-          treesitter = { enabled = true, max_lines = 500 },
-          vim = { enabled = false, max_lines = 200 },
+          treesitter = { max_lines = 500 },
+          vim = false,
           priorities = { clear = 198, syntax = 199, line_bg = 200, char_bg = 201 },
         },
       }

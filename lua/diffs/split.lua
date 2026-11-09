@@ -1,5 +1,7 @@
 local M = {}
 
+local diffopt = require('diffs.diffopt')
+
 local diff = require('diffs.diff')
 local diffspec = require('diffs.spec')
 local difftastic = require('diffs.difftastic')
@@ -29,7 +31,6 @@ local win_closed_registered = false
 ---@field rows diffs.SplitRow[]
 ---@field side "left"|"right"
 ---@field rail_width integer
----@field change_bar string
 ---@field anchors integer[]
 ---@field difft_intra? table<integer, {col_start: integer, col_end: integer}[]>
 
@@ -37,7 +38,6 @@ local win_closed_registered = false
 local pane_info = {}
 local split_line_ns = vim.api.nvim_create_namespace('diffs_split_line')
 local split_intra_ns = vim.api.nvim_create_namespace('diffs_split_intra')
-local default_change_bar = '▏'
 local split_statuscolumn = "%!v:lua.require'diffs.split'.statuscolumn()"
 
 ---@class diffs.SplitReuseWins
@@ -49,16 +49,17 @@ local split_statuscolumn = "%!v:lua.require'diffs.split'.statuscolumn()"
 ---@field repo_root string
 ---@field filetype? string
 ---@field worktree_lines? diffs.ContentLines|string[]
+---@field worktree_buf? integer
 ---@field diff_lines? string[]
 ---@field hunk_index? integer
 ---@field quickfix? boolean
----@field change_bar? string
 ---@field title? string
 ---@field reuse_wins? diffs.SplitReuseWins
 
 ---@class diffs.SplitEndpointSource
 ---@field version integer
 ---@field kind "split_endpoint"
+---@field worktree_buf? integer
 ---@field repo_root string
 ---@field spec diffs.DiffSpec
 ---@field side "left"|"right"
@@ -112,6 +113,7 @@ local function endpoint_lines(source, opts)
     abs_path(source.repo_root, source.path),
     {
       worktree_lines = opts.worktree_lines,
+      worktree_buf = source.worktree_buf,
       empty_on_missing = true,
     }
   )
@@ -129,21 +131,6 @@ local function split_hunks_for(diff_lines, spec)
     return {}
   end
   return hunk_model.parse(diff_lines, spec)
-end
-
----@param bufnr integer
----@param source diffs.SplitEndpointSource
----@param split_hunks? diffs.DiffHunk[]
-local function set_source_vars(bufnr, source, split_hunks)
-  generated.set_repo_root(bufnr, source.repo_root)
-  generated.set_spec(bufnr, source.spec)
-  generated.set_source(bufnr, source)
-  vim.api.nvim_buf_set_var(bufnr, 'diffs_split_side', source.side)
-  if split_hunks then
-    vim.api.nvim_buf_set_var(bufnr, 'diffs_split_hunks', split_hunks)
-  else
-    pcall(vim.api.nvim_buf_del_var, bufnr, 'diffs_split_hunks')
-  end
 end
 
 ---@class diffs.SplitSideConfig
@@ -207,7 +194,7 @@ local function rail_segment(info, lnum, number)
   if row.kind == cfg.kind then
     return ('%%C%%s%%#%s#%s%%#%s#%s%%#%s# '):format(
       cfg.bar_hl,
-      info.change_bar,
+      '▏',
       cfg.nr_hl,
       numstr,
       cfg.line_hl
@@ -259,7 +246,7 @@ end
 local function set_split_intra_difft(bufnr, info)
   local opts = require('diffs.runtime').get_highlight_opts()
   local intra_cfg = opts.highlights.intra
-  if not intra_cfg or not intra_cfg.enabled then
+  if not intra_cfg or diffopt.inline() == 'none' then
     return
   end
   local cfg = side_config[info.side]
@@ -292,7 +279,7 @@ local function set_split_intra(bufnr, info, hunks)
 
   local opts = require('diffs.runtime').get_highlight_opts()
   local intra_cfg = opts.highlights.intra
-  if not intra_cfg or not intra_cfg.enabled then
+  if not intra_cfg or diffopt.inline() == 'none' then
     return
   end
 
@@ -385,6 +372,7 @@ end
 
 ---@param bufnr integer
 local function clear_owned_split_keymaps(bufnr)
+  clear_owned_keymap(bufnr, '<C-L>', 'Refresh diff and redraw')
   clear_owned_keymap(bufnr, 'q', 'Close split diff')
   clear_owned_keymap(bufnr, '<CR>', 'Open source file')
   clear_owned_keymap(bufnr, ']c', 'Next diff hunk')
@@ -393,6 +381,14 @@ end
 
 ---@param bufnr integer
 local function set_keymaps(bufnr)
+  if not get_buffer_keymap(bufnr, 'n', '<C-L>') then
+    vim.keymap.set(
+      'n',
+      '<C-L>',
+      '<Cmd>nohlsearch<Bar>diffupdate<CR><Plug>(diffs-refresh)<C-L>',
+      { buffer = bufnr, silent = true, desc = 'Refresh diff and redraw' }
+    )
+  end
   if not get_buffer_keymap(bufnr, 'n', 'q') then
     vim.keymap.set('n', 'q', function()
       M.close_pair(vim.api.nvim_get_current_buf())
@@ -429,7 +425,7 @@ end
 ---@param hunks diffs.DiffHunk[]
 local function paint_pane(bufnr, source, info, hunks)
   pane_info[bufnr] = info
-  set_source_vars(bufnr, source, hunks)
+  generated.set_source(bufnr, source)
   if info.difft_intra then
     difftastic.mark_active(bufnr)
   end
@@ -632,8 +628,6 @@ local function clear_split_state(bufnr)
 
   clear_pair_tracking(bufnr)
   pcall(vim.api.nvim_buf_del_var, bufnr, 'diffs_split_peer')
-  pcall(vim.api.nvim_buf_del_var, bufnr, 'diffs_split_hunks')
-  pcall(vim.api.nvim_buf_del_var, bufnr, 'diffs_split_side')
   vim.api.nvim_buf_clear_namespace(bufnr, split_line_ns, 0, -1)
   vim.api.nvim_buf_clear_namespace(bufnr, split_intra_ns, 0, -1)
   clear_owned_split_keymaps(bufnr)
@@ -933,20 +927,17 @@ end
 ---@param old_lines string[]
 ---@param new_lines string[]
 ---@param hunks diffs.DiffHunk[]
----@param change_bar? string
 ---@param difft? diffs.DifftAlignment precomputed difftastic alignment
 ---@return diffs.SplitAlignment, diffs.SplitPaneInfo, diffs.SplitPaneInfo
-local function build_pane_infos(old_lines, new_lines, hunks, change_bar, difft)
+local function build_pane_infos(old_lines, new_lines, hunks, difft)
   local use_difft = difft ~= nil and difft.changed
   local alignment = use_difft and difft or split_align.align(old_lines, new_lines, hunks)
   local max_lnum = math.max(#old_lines, #new_lines, 1)
   local rail_width = math.max(2, #tostring(max_lnum))
-  local bar = change_bar or default_change_bar
   local left_info = {
     rows = alignment.left_rows,
     side = 'left',
     rail_width = rail_width,
-    change_bar = bar,
     anchors = alignment.anchors,
     difft_intra = use_difft and difft.left_intra or nil,
   }
@@ -954,7 +945,6 @@ local function build_pane_infos(old_lines, new_lines, hunks, change_bar, difft)
     rows = alignment.right_rows,
     side = 'right',
     rail_width = rail_width,
-    change_bar = bar,
     anchors = alignment.anchors,
     difft_intra = use_difft and difft.right_intra or nil,
   }
@@ -973,6 +963,7 @@ function M.open(opts)
     path = path,
     filetype = filetype,
     quickfix = opts.quickfix,
+    worktree_buf = opts.worktree_buf,
   }
 
   local left_source =
@@ -995,7 +986,7 @@ function M.open(opts)
     log.notify('difftastic: no structural changes (formatting only)', vim.log.levels.INFO)
   end
   local alignment, left_info, right_info =
-    build_pane_infos(old_content, new_content, split_hunks, opts.change_bar, difft)
+    build_pane_infos(old_content, new_content, split_hunks, difft)
 
   local reuse = opts.reuse_wins
   local invoking_win = vim.api.nvim_get_current_win()
@@ -1082,12 +1073,13 @@ function normalize_source(source)
     path = source.path,
     filetype = source.filetype,
     quickfix = source.quickfix,
+    worktree_buf = source.worktree_buf,
   }
 end
 
 ---@param bufnr integer
 ---@param source table
----@param opts? { change_bar?: string, quickfix?: boolean }
+---@param opts? { quickfix?: boolean }
 ---@return boolean, string?
 function M.read_buffer(bufnr, source, opts)
   opts = opts or {}
@@ -1121,7 +1113,9 @@ function M.read_buffer(bufnr, source, opts)
 
   local split_hunks
   if peer_source then
-    local diff_lines, diff_err = render.file(source.spec, source.repo_root)
+    local diff_lines, diff_err = render.file(source.spec, source.repo_root, {
+      worktree_buf = source.worktree_buf,
+    })
     if not diff_lines then
       return false, diff_err
     end
@@ -1141,7 +1135,7 @@ function M.read_buffer(bufnr, source, opts)
 
   local difft = difft_alignment(source.spec, old_content, new_content)
   local alignment, left_info, right_info =
-    build_pane_infos(old_content, new_content, split_hunks or {}, opts.change_bar, difft)
+    build_pane_infos(old_content, new_content, split_hunks or {}, difft)
   apply_buffer_lines(left_buf, left_source, alignment.left_lines, left_info, split_hunks or {})
   apply_buffer_lines(right_buf, right_source, alignment.right_lines, right_info, split_hunks or {})
   set_peers(left_buf, right_buf)
@@ -1429,24 +1423,6 @@ end
 ---@param bufnr integer
 function M.goto_prev(bufnr)
   goto_anchor(bufnr, -1)
-end
-
----@param bufnr integer
----@param hunk_index integer?
----@return boolean
-function M.move_pair_to_hunk_index(bufnr, hunk_index)
-  if type(hunk_index) ~= 'number' then
-    return false
-  end
-
-  local info = pane_info[bufnr]
-  local row = info and info.anchors and info.anchors[hunk_index]
-  if not row then
-    return false
-  end
-
-  move_pair_to_row(bufnr, row)
-  return true
 end
 
 ---@param bufnr integer

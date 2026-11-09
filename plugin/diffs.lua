@@ -8,6 +8,16 @@ local user_config = config.new(vim.deepcopy(vim.g.diffs or {}))
 
 vim.g.loaded_diffs = 1
 
+if #user_config.extra_filetypes > 0 then
+  vim.schedule(function()
+    require('diffs.log').notify(
+      'extra_filetypes is deprecated. Support ends on November 30, 2026. '
+        .. 'Use the FileType autocmd recipe: :help diffs.nvim-extra-filetypes',
+      vim.log.levels.WARN
+    )
+  end)
+end
+
 local function get_runtime()
   local runtime = require('diffs.runtime')
   runtime.configure(user_config)
@@ -89,13 +99,14 @@ vim.api.nvim_create_autocmd('BufReadCmd', {
 
 vim.api.nvim_create_autocmd('BufReadPost', {
   callback = function(args)
-    local conflict_config = user_config.conflict
-    if not conflict_config.enabled or not has_conflict_marker(args.buf) then
+    if not user_config.conflict or not has_conflict_marker(args.buf) then
       return
     end
     local runtime = get_runtime()
-    conflict_config = runtime.get_conflict_config()
-    require('diffs.conflict').attach(args.buf, conflict_config)
+    local conflict_config = runtime.get_conflict_config()
+    if conflict_config then
+      require('diffs.conflict').attach(args.buf, conflict_config)
+    end
   end,
 })
 
@@ -162,7 +173,9 @@ local function conflict_action(fn)
   local bufnr = vim.api.nvim_get_current_buf()
   local runtime = get_runtime()
   local conflict_config = runtime.get_conflict_config()
-  fn(bufnr, conflict_config)
+  if conflict_config then
+    fn(bufnr, conflict_config)
+  end
 end
 
 vim.keymap.set('n', '<Plug>(diffs-conflict-ours)', function()
@@ -178,34 +191,27 @@ vim.keymap.set('n', '<Plug>(diffs-conflict-none)', function()
   conflict_action(require('diffs.conflict').resolve_none)
 end, { desc = 'Reject both changes' })
 vim.keymap.set('n', '<Plug>(diffs-conflict-next)', function()
-  require('diffs.conflict').goto_next(vim.api.nvim_get_current_buf())
+  conflict_action(require('diffs.conflict').goto_next)
 end, { desc = 'Jump to next conflict' })
 vim.keymap.set('n', '<Plug>(diffs-conflict-prev)', function()
-  require('diffs.conflict').goto_prev(vim.api.nvim_get_current_buf())
+  conflict_action(require('diffs.conflict').goto_prev)
 end, { desc = 'Jump to previous conflict' })
 
-local function merge_action(fn)
-  local bufnr = vim.api.nvim_get_current_buf()
-  local runtime = get_runtime()
-  local conflict_config = runtime.get_conflict_config()
-  fn(bufnr, conflict_config)
-end
-
 vim.keymap.set('n', '<Plug>(diffs-merge-ours)', function()
-  merge_action(require('diffs.merge').resolve_ours)
+  conflict_action(require('diffs.merge').resolve_ours)
 end, { desc = 'Accept ours in merge diff' })
 vim.keymap.set('n', '<Plug>(diffs-merge-theirs)', function()
-  merge_action(require('diffs.merge').resolve_theirs)
+  conflict_action(require('diffs.merge').resolve_theirs)
 end, { desc = 'Accept theirs in merge diff' })
 vim.keymap.set('n', '<Plug>(diffs-merge-both)', function()
-  merge_action(require('diffs.merge').resolve_both)
+  conflict_action(require('diffs.merge').resolve_both)
 end, { desc = 'Accept both in merge diff' })
 vim.keymap.set('n', '<Plug>(diffs-merge-none)', function()
-  merge_action(require('diffs.merge').resolve_none)
+  conflict_action(require('diffs.merge').resolve_none)
 end, { desc = 'Reject both in merge diff' })
 vim.keymap.set('n', '<Plug>(diffs-merge-next)', function()
-  require('diffs.merge').goto_next(vim.api.nvim_get_current_buf())
+  conflict_action(require('diffs.merge').goto_next)
 end, { desc = 'Jump to next conflict hunk' })
 vim.keymap.set('n', '<Plug>(diffs-merge-prev)', function()
-  require('diffs.merge').goto_prev(vim.api.nvim_get_current_buf())
+  conflict_action(require('diffs.merge').goto_prev)
 end, { desc = 'Jump to previous conflict hunk' })

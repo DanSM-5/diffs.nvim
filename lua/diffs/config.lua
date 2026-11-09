@@ -3,37 +3,27 @@ local M = {}
 local integration_metadata = require('diffs.integrations')
 
 ---@class diffs.TreesitterConfig
----@field enabled boolean
 ---@field max_lines integer
 
 ---@class diffs.VimConfig
----@field enabled boolean
 ---@field max_lines integer
 
 ---@class diffs.IntraConfig
----@field enabled boolean
 ---@field algorithm string
 ---@field max_lines integer
-
----@class diffs.ContextConfig
----@field enabled boolean
----@field lines integer
 
 ---@class diffs.ViewConfig
 ---@field default_layout "unified"|"stacked"|"split"
 ---@field prefix boolean
----@field change_bar string
----@field rail_separator string
 
 ---@class diffs.Highlights
 ---@field background boolean
 ---@field blend_alpha? number
 ---@field overrides? table<string, table>
 ---@field warn_max_lines boolean
----@field context diffs.ContextConfig
 ---@field treesitter diffs.TreesitterConfig
----@field vim diffs.VimConfig
----@field intra diffs.IntraConfig
+---@field vim diffs.VimConfig|false
+---@field intra diffs.IntraConfig|false
 
 ---@class diffs.ConflictKeymaps
 ---@field ours string|false
@@ -43,26 +33,20 @@ local integration_metadata = require('diffs.integrations')
 ---@field next string|false
 ---@field prev string|false
 
----@alias diffs.ConflictKeymapName 'ours' | 'theirs' | 'both' | 'none' | 'next' | 'prev'
-
 ---@class diffs.ConflictConfig
----@field enabled boolean
----@field disable_diagnostics boolean
----@field show_virtual_text boolean
----@field format_virtual_text? fun(side: 'ours'|'base'|'theirs', keymap: string|false): string?
----@field show_actions boolean
+---@field enabled? boolean Deprecated.
 ---@field keymaps diffs.ConflictKeymaps|false
 
 ---@class diffs.DifftasticConfig
 ---@field args? string[]
 
 ---@class diffs.IntegrationsConfig
----@field fugitive boolean
----@field neogit boolean
----@field neojj boolean
----@field gitsigns boolean
----@field committia boolean
----@field telescope boolean
+---@field fugitive? boolean
+---@field neogit? boolean
+---@field neojj? boolean
+---@field gitsigns? boolean
+---@field committia? boolean
+---@field telescope? boolean
 ---@field difftastic? boolean|diffs.DifftasticConfig
 
 ---@class diffs.Config
@@ -71,7 +55,7 @@ local integration_metadata = require('diffs.integrations')
 ---@field extra_filetypes string[]
 ---@field highlights diffs.Highlights
 ---@field integrations diffs.IntegrationsConfig
----@field conflict diffs.ConflictConfig
+---@field conflict diffs.ConflictConfig|false
 
 ---@type diffs.Config
 local DEFAULTS = {
@@ -79,68 +63,27 @@ local DEFAULTS = {
   view = {
     default_layout = 'unified',
     prefix = true,
-    change_bar = '▏',
-    rail_separator = '│',
   },
   extra_filetypes = {},
   highlights = {
     background = true,
     warn_max_lines = true,
-    context = {
-      enabled = true,
-      lines = 25,
-    },
     treesitter = {
-      enabled = true,
       max_lines = 500,
     },
     vim = {
-      enabled = true,
       max_lines = 200,
     },
     intra = {
-      enabled = true,
       algorithm = 'default',
       max_lines = 500,
     },
   },
-  integrations = integration_metadata.defaults(),
+  integrations = {},
   conflict = {
-    enabled = true,
-    disable_diagnostics = true,
-    show_virtual_text = true,
-    show_actions = false,
     keymaps = false,
   },
 }
-
----@param path string
----@param replacement? string
-local function reject_removed_key(path, replacement)
-  local message = 'diffs: ' .. path .. ' has been removed'
-  if replacement then
-    message = message .. '; use ' .. replacement
-  end
-  error(message)
-end
-
----@param opts table
-local function reject_removed_config(opts)
-  if opts.hide_prefix ~= nil then
-    reject_removed_key('hide_prefix', 'view.prefix')
-  end
-  if type(opts.highlights) == 'table' then
-    if opts.highlights.gutter ~= nil then
-      reject_removed_key('highlights.gutter')
-    end
-    if opts.highlights.priorities ~= nil then
-      reject_removed_key('highlights.priorities')
-    end
-  end
-  if type(opts.conflict) == 'table' and opts.conflict.priority ~= nil then
-    reject_removed_key('conflict.priority')
-  end
-end
 
 ---@param opts? table
 ---@return string[]
@@ -148,159 +91,94 @@ function M.compute_filetypes(opts)
   return integration_metadata.filetypes(opts or {})
 end
 
----@param opts table
-function M.validate(opts)
-  reject_removed_config(opts)
-  vim.validate('debug', opts.debug, function(v)
-    return v == nil or type(v) == 'boolean' or type(v) == 'string'
-  end, 'boolean or string (file path)')
-  vim.validate('view', opts.view, 'table', true)
-  if opts.view then
-    vim.validate('view.default_layout', opts.view.default_layout, function(v)
-      return v == nil or v == 'unified' or v == 'stacked' or v == 'split'
-    end, "'unified', 'stacked', or 'split'")
-    vim.validate('view.prefix', opts.view.prefix, 'boolean', true)
-    vim.validate('view.change_bar', opts.view.change_bar, 'string', true)
-    vim.validate('view.rail_separator', opts.view.rail_separator, 'string', true)
-  end
-  vim.validate('integrations', opts.integrations, 'table', true)
-  local integrations = opts.integrations or {}
-  for _, key in ipairs(integration_metadata.keys()) do
-    vim.validate('integrations.' .. key, integrations[key], 'boolean', true)
-  end
-  vim.validate('integrations.difftastic', integrations.difftastic, function(v)
-    return v == nil or type(v) == 'boolean' or type(v) == 'table'
-  end, 'boolean or table')
-  if type(integrations.difftastic) == 'table' then
-    vim.validate('integrations.difftastic.args', integrations.difftastic.args, 'table', true)
-    for i, arg in ipairs(integrations.difftastic.args or {}) do
-      vim.validate('integrations.difftastic.args[' .. i .. ']', arg, 'string')
-    end
-  end
-  vim.validate('extra_filetypes', opts.extra_filetypes, 'table', true)
-  vim.validate('highlights', opts.highlights, 'table', true)
-
-  if opts.highlights then
-    vim.validate('highlights.background', opts.highlights.background, 'boolean', true)
-    vim.validate('highlights.blend_alpha', opts.highlights.blend_alpha, 'number', true)
-    vim.validate('highlights.overrides', opts.highlights.overrides, 'table', true)
-    vim.validate('highlights.warn_max_lines', opts.highlights.warn_max_lines, 'boolean', true)
-    vim.validate('highlights.context', opts.highlights.context, 'table', true)
-    vim.validate('highlights.treesitter', opts.highlights.treesitter, 'table', true)
-    vim.validate('highlights.vim', opts.highlights.vim, 'table', true)
-    vim.validate('highlights.intra', opts.highlights.intra, 'table', true)
-
-    if opts.highlights.context then
-      vim.validate('highlights.context.enabled', opts.highlights.context.enabled, 'boolean', true)
-      vim.validate('highlights.context.lines', opts.highlights.context.lines, 'number', true)
-    end
-
-    if opts.highlights.treesitter then
-      vim.validate(
-        'highlights.treesitter.enabled',
-        opts.highlights.treesitter.enabled,
-        'boolean',
-        true
-      )
-      vim.validate(
-        'highlights.treesitter.max_lines',
-        opts.highlights.treesitter.max_lines,
-        'number',
-        true
-      )
-    end
-
-    if opts.highlights.vim then
-      vim.validate('highlights.vim.enabled', opts.highlights.vim.enabled, 'boolean', true)
-      vim.validate('highlights.vim.max_lines', opts.highlights.vim.max_lines, 'number', true)
-    end
-
-    if opts.highlights.intra then
-      vim.validate('highlights.intra.enabled', opts.highlights.intra.enabled, 'boolean', true)
-      vim.validate('highlights.intra.algorithm', opts.highlights.intra.algorithm, function(v)
-        return v == nil or v == 'default' or v == 'vscode'
-      end, "'default' or 'vscode'")
-      vim.validate('highlights.intra.max_lines', opts.highlights.intra.max_lines, 'number', true)
-    end
-  end
-
-  if opts.conflict then
-    vim.validate('conflict.enabled', opts.conflict.enabled, 'boolean', true)
-    vim.validate('conflict.disable_diagnostics', opts.conflict.disable_diagnostics, 'boolean', true)
-    vim.validate('conflict.show_virtual_text', opts.conflict.show_virtual_text, 'boolean', true)
-    vim.validate(
-      'conflict.format_virtual_text',
-      opts.conflict.format_virtual_text,
-      'function',
-      true
-    )
-    vim.validate('conflict.show_actions', opts.conflict.show_actions, 'boolean', true)
-    vim.validate('conflict.keymaps', opts.conflict.keymaps, function(v)
-      return v == nil or v == false or type(v) == 'table'
-    end, 'table or false')
-
-    if type(opts.conflict.keymaps) == 'table' then
-      local keymap_validator = function(v)
-        return v == nil or v == false or type(v) == 'string'
-      end
-      for _, key in ipairs({ 'ours', 'theirs', 'both', 'none', 'next', 'prev' }) do
-        vim.validate(
-          'conflict.keymaps.' .. key,
-          opts.conflict.keymaps[key],
-          keymap_validator,
-          'string or false'
-        )
-      end
-    end
-  end
-
-  if
-    opts.highlights
-    and opts.highlights.context
-    and opts.highlights.context.lines
-    and opts.highlights.context.lines < 0
-  then
-    error('diffs: highlights.context.lines must be >= 0')
-  end
-  if
-    opts.highlights
-    and opts.highlights.treesitter
-    and opts.highlights.treesitter.max_lines
-    and opts.highlights.treesitter.max_lines < 1
-  then
-    error('diffs: highlights.treesitter.max_lines must be >= 1')
-  end
-  if
-    opts.highlights
-    and opts.highlights.vim
-    and opts.highlights.vim.max_lines
-    and opts.highlights.vim.max_lines < 1
-  then
-    error('diffs: highlights.vim.max_lines must be >= 1')
-  end
-  if
-    opts.highlights
-    and opts.highlights.intra
-    and opts.highlights.intra.max_lines
-    and opts.highlights.intra.max_lines < 1
-  then
-    error('diffs: highlights.intra.max_lines must be >= 1')
-  end
-  if
-    opts.highlights
-    and opts.highlights.blend_alpha
-    and (opts.highlights.blend_alpha < 0 or opts.highlights.blend_alpha > 1)
-  then
-    error('diffs: highlights.blend_alpha must be >= 0 and <= 1')
-  end
-end
-
 ---@param opts? table
 ---@return diffs.Config
 function M.new(opts)
-  opts = opts or {}
-  M.validate(opts)
-  return vim.tbl_deep_extend('force', DEFAULTS, opts)
+  opts = vim.tbl_extend('force', opts or {}, {
+    integrations = integration_metadata.normalize(opts and opts.integrations),
+  })
+  if opts.integrations.committia ~= nil then
+    vim.notify_once(
+      '[diffs]: integrations.committia is deprecated and ignored. Support ends on November 30, 2026. '
+        .. 'Committia highlighting is automatic. See :help diffs.nvim-committia.',
+      vim.log.levels.WARN
+    )
+  end
+  for group, keys in pairs({
+    conflict = { 'disable_diagnostics', 'show_virtual_text', 'format_virtual_text', 'show_actions' },
+    view = { 'change_bar', 'rail_separator' },
+  }) do
+    if type(opts[group]) == 'table' then
+      for _, key in ipairs(keys) do
+        if opts[group][key] ~= nil then
+          vim.notify_once(
+            '[diffs]: '
+              .. group
+              .. '.'
+              .. key
+              .. ' was removed and is ignored. Remove it from the configuration.',
+            vim.log.levels.WARN
+          )
+        end
+      end
+    end
+  end
+  if opts.highlights and type(opts.highlights.intra) == 'boolean' then
+    vim.notify_once(
+      '[diffs]: Boolean highlights.intra is deprecated. Support ends on November 30, 2026. '
+        .. 'See :help diffs.nvim-diffopt.',
+      vim.log.levels.WARN
+    )
+  end
+  if opts.highlights and opts.highlights.context ~= nil then
+    vim.notify_once(
+      '[diffs]: highlights.context was removed and is ignored. Remove it from the configuration.',
+      vim.log.levels.WARN
+    )
+  end
+  local result = vim.tbl_deep_extend('force', DEFAULTS, opts)
+  for _, key in ipairs({ 'treesitter', 'vim', 'intra' }) do
+    local value = result.highlights[key]
+    if type(value) == 'table' and value.enabled ~= nil then
+      local migration = key == 'treesitter'
+          and 'The enabled field is ignored. Tree-sitter highlighting is always enabled. Remove enabled.'
+        or key == 'intra' and 'Remove enabled and use diffopt. See :help diffs.nvim-diffopt.'
+        or 'Use highlights.vim = false to disable Vim syntax. Otherwise remove enabled.'
+      vim.notify_once(
+        '[diffs]: highlights.'
+          .. key
+          .. '.enabled is deprecated. Support ends on November 30, 2026. '
+          .. migration,
+        vim.log.levels.WARN
+      )
+      if key ~= 'treesitter' and value.enabled == false then
+        result.highlights[key] = false
+      else
+        value.enabled = nil
+      end
+    end
+  end
+  if type(result.conflict) == 'table' and result.conflict.enabled ~= nil then
+    vim.notify_once(
+      '[diffs]: conflict.enabled is deprecated. Support ends on November 30, 2026. '
+        .. 'Use conflict = false to disable conflict handling. Otherwise remove enabled.',
+      vim.log.levels.WARN
+    )
+    if result.conflict.enabled == false then
+      result.conflict = false
+    else
+      result.conflict.enabled = nil
+    end
+  end
+  if result.conflict == true then
+    result.conflict = vim.deepcopy(DEFAULTS.conflict)
+  end
+  for _, key in ipairs({ 'vim', 'intra' }) do
+    if result.highlights[key] == true then
+      result.highlights[key] = vim.deepcopy(DEFAULTS.highlights[key])
+    end
+  end
+  return result
 end
 
 return M

@@ -8,18 +8,11 @@
 ---@field lines string[]
 ---@field header_start_line integer?
 ---@field header_lines string[]?
----@field file_old_start integer?
----@field file_old_count integer?
----@field file_new_start integer?
----@field file_new_count integer?
 ---@field prefix_width integer
 ---@field quote_width integer
+---@field column_offset integer?
 ---@field rail_width integer?
----@field rail_separator_width integer?
 ---@field rail_style diffs.RailStyle?
----@field repo_root string?
----@field context_before string[]?
----@field context_after string[]?
 ---@field _hl_line_count integer?
 ---@field _skipped_max_lines boolean?
 
@@ -118,9 +111,9 @@ end
 ---@param bufnr integer
 ---@return string?
 local function get_repo_root(bufnr)
-  local ok, repo_root = pcall(vim.api.nvim_buf_get_var, bufnr, 'diffs_repo_root')
-  if ok and repo_root then
-    return repo_root
+  local ok, source = pcall(vim.api.nvim_buf_get_var, bufnr, 'diffs_source')
+  if ok and source.repo_root then
+    return source.repo_root
   end
 
   local ok2, git_dir = pcall(vim.api.nvim_buf_get_var, bufnr, 'git_dir')
@@ -156,13 +149,12 @@ function M.parse_buffer(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local repo_root = get_repo_root(bufnr)
   local rail_width = rails.width_for_buffer(bufnr)
-  local rail_separator_width = rails.separator_width_for_buffer(bufnr)
   local rail_style = rail_width > 0 and rails.style_for_buffer(bufnr) or nil
 
   local quote_prefix = nil
   local quote_width = 0
   for _, l in ipairs(lines) do
-    local logical = rails.strip(l, rail_width, rail_separator_width)
+    local logical = rails.strip(l, rail_width)
     local qp = logical:match('^(>+ )diff %-%-') or logical:match('^(>+ )@@ %-')
     if qp then
       quote_prefix = qp
@@ -197,14 +189,6 @@ function M.parse_buffer(bufnr)
   ---@type string[]
   local header_lines = {}
   ---@type integer?
-  local file_old_start = nil
-  ---@type integer?
-  local file_old_count = nil
-  ---@type integer?
-  local file_new_start = nil
-  ---@type integer?
-  local file_new_count = nil
-  ---@type integer?
   local old_remaining = nil
   ---@type integer?
   local new_remaining = nil
@@ -222,13 +206,7 @@ function M.parse_buffer(bufnr)
         lines = hunk_lines,
         prefix_width = hunk_prefix_width,
         quote_width = current_quote_width,
-        file_old_start = file_old_start,
-        file_old_count = file_old_count,
-        file_new_start = file_new_start,
-        file_new_count = file_new_count,
-        repo_root = repo_root,
         rail_width = rail_width > 0 and rail_width or nil,
-        rail_separator_width = rail_width > 0 and rail_separator_width or nil,
         rail_style = rail_style,
       }
       if hunk_count == 1 and header_start and #header_lines > 0 then
@@ -241,16 +219,12 @@ function M.parse_buffer(bufnr)
     hunk_header_context = nil
     hunk_header_context_col = nil
     hunk_lines = {}
-    file_old_start = nil
-    file_old_count = nil
-    file_new_start = nil
-    file_new_count = nil
     old_remaining = nil
     new_remaining = nil
   end
 
   for i, line in ipairs(lines) do
-    local without_rails = rails.strip(line, rail_width, rail_separator_width)
+    local without_rails = rails.strip(line, rail_width)
     local logical = without_rails
     if quote_prefix then
       if without_rails:sub(1, quote_width) == quote_prefix then
@@ -309,27 +283,19 @@ function M.parse_buffer(bufnr)
       local at_prefix = logical:match('^(@@+)')
       hunk_prefix_width = #at_prefix - 1
       if #at_prefix == 2 then
-        local hs, hc, hs2, hc2 = logical:match('^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@')
-        if hs then
-          file_old_start = tonumber(hs)
-          file_old_count = tonumber(hc) or 1
-          file_new_start = tonumber(hs2)
-          file_new_count = tonumber(hc2) or 1
-          old_remaining = file_old_count
-          new_remaining = file_new_count
+        local hc, hc2 = logical:match('^@@ %-%d+,?(%d*) %+%d+,?(%d*) @@')
+        if hc then
+          old_remaining = tonumber(hc) or 1
+          new_remaining = tonumber(hc2) or 1
         end
       else
-        local hs, hc = logical:match('%-(%d+),?(%d*)')
-        if hs then
-          file_old_start = tonumber(hs)
-          file_old_count = tonumber(hc) or 1
-          old_remaining = file_old_count
+        local hc = logical:match('%-%d+,?(%d*)')
+        if hc then
+          old_remaining = tonumber(hc) or 1
         end
-        local hs2, hc2 = logical:match('%+(%d+),?(%d*) @@')
-        if hs2 then
-          file_new_start = tonumber(hs2)
-          file_new_count = tonumber(hc2) or 1
-          new_remaining = file_new_count
+        local hc2 = logical:match('%+%d+,?(%d*) @@')
+        if hc2 then
+          new_remaining = tonumber(hc2) or 1
         end
       end
       local at_end, context = logical:match('^(@@+.-@@+%s*)(.*)')

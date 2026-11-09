@@ -25,16 +25,6 @@ local function blend_color(hex, bg_hex, alpha)
   ---@diagnostic enable: undefined-global
 end
 
----@param name string
----@return table
-local function resolve_hl(name)
-  local hl = vim.api.nvim_get_hl(0, { name = name })
-  while hl.link do
-    hl = vim.api.nvim_get_hl(0, { name = hl.link })
-  end
-  return hl
-end
-
 ---@param config diffs.Config
 ---@param is_default? boolean
 ---@return { transparent: boolean }
@@ -43,8 +33,8 @@ function M.apply(config, is_default)
   local diff_add = vim.api.nvim_get_hl(0, { name = 'DiffAdd' })
   local diff_delete = vim.api.nvim_get_hl(0, { name = 'DiffDelete' })
   local line_nr = vim.api.nvim_get_hl(0, { name = 'LineNr' })
-  local diff_added = resolve_hl('diffAdded')
-  local diff_removed = resolve_hl('diffRemoved')
+  local diff_added = vim.api.nvim_get_hl(0, { name = 'diffAdded', link = false })
+  local diff_removed = vim.api.nvim_get_hl(0, { name = 'diffRemoved', link = false })
 
   local dark = vim.o.background ~= 'light'
   local transparent = not normal.bg
@@ -93,6 +83,8 @@ function M.apply(config, is_default)
   )
   vim.api.nvim_set_hl(0, 'DiffsAddBar', { default = dflt, fg = add_fg, bg = blended_add })
   vim.api.nvim_set_hl(0, 'DiffsDeleteBar', { default = dflt, fg = del_fg, bg = blended_del })
+  vim.api.nvim_set_hl(0, 'DiffsAddCount', { default = dflt, fg = add_fg })
+  vim.api.nvim_set_hl(0, 'DiffsDeleteCount', { default = dflt, fg = del_fg })
   vim.api.nvim_set_hl(0, 'DiffsAddText', { default = dflt, bg = blended_add_text })
   vim.api.nvim_set_hl(0, 'DiffsDeleteText', { default = dflt, bg = blended_del_text })
 
@@ -107,8 +99,8 @@ function M.apply(config, is_default)
   log.dbg('DiffsAdd.bg=#%06x DiffsAddText.bg=#%06x', blended_add, blended_add_text)
   log.dbg('DiffsDelete.bg=#%06x DiffsDeleteText.bg=#%06x', blended_del, blended_del_text)
 
-  local diff_change = resolve_hl('DiffChange')
-  local diff_text = resolve_hl('DiffText')
+  local diff_change = vim.api.nvim_get_hl(0, { name = 'DiffChange', link = false })
+  local diff_text = vim.api.nvim_get_hl(0, { name = 'DiffText', link = false })
 
   vim.api.nvim_set_hl(0, 'DiffsDiffAdd', { default = dflt, bg = diff_add.bg })
   vim.api.nvim_set_hl(
@@ -130,13 +122,12 @@ function M.apply(config, is_default)
   local blended_base = blend_color(text_bg, bg, base_alpha)
   local blended_ours_nr = add_fg
   local blended_theirs_nr = change_fg
-  local blended_base_nr = change_fg
+  local blended_base_nr = diff_text.fg or del_fg
 
   vim.api.nvim_set_hl(0, 'DiffsConflictOurs', { default = dflt, bg = blended_ours })
   vim.api.nvim_set_hl(0, 'DiffsConflictTheirs', { default = dflt, bg = blended_theirs })
   vim.api.nvim_set_hl(0, 'DiffsConflictBase', { default = dflt, bg = blended_base })
   vim.api.nvim_set_hl(0, 'DiffsConflictMarker', { default = dflt, fg = 0x808080, bold = true })
-  vim.api.nvim_set_hl(0, 'DiffsConflictActions', { default = dflt, fg = 0x808080 })
   vim.api.nvim_set_hl(
     0,
     'DiffsConflictOursNr',

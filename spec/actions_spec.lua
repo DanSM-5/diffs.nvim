@@ -3,6 +3,7 @@ require('spec.helpers')
 local actions = require('diffs.actions')
 local commands = require('diffs.commands')
 local diffspec = require('diffs.spec')
+local generated = require('diffs.generated')
 local git = require('diffs.git')
 local hunk_model = require('diffs.hunks')
 local render = require('diffs.render')
@@ -81,8 +82,7 @@ local function create_diff_buffer(repo_root, diff_spec)
   test_buffers[#test_buffers + 1] = bufnr
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, diff_lines)
   vim.api.nvim_buf_set_name(bufnr, 'diffs://actions-' .. buffer_counter .. ':file.txt')
-  vim.api.nvim_buf_set_var(bufnr, 'diffs_repo_root', repo_root)
-  vim.api.nvim_buf_set_var(bufnr, 'diffs_spec', diff_spec)
+  generated.set_source(bufnr, generated.file_source(repo_root, diff_spec))
   vim.api.nvim_buf_set_var(bufnr, 'diffs_hunks', hunk_model.parse(diff_lines, diff_spec))
   vim.api.nvim_set_current_buf(bufnr)
   commands.setup_diff_buf(bufnr)
@@ -643,7 +643,7 @@ describe('diffs.actions', function()
     )
   end)
 
-  it('leaves the index untouched when the apply check fails', function()
+  it('leaves the index untouched when the patch is stale', function()
     local notifications = capture_notifications()
     local repo_root = create_repo()
     write_repo_file(repo_root, file_lines({ [2] = 'line 2 changed' }))
@@ -653,8 +653,10 @@ describe('diffs.actions', function()
     git_cmd(repo_root, { 'add', 'file.txt' })
     write_repo_file(repo_root, file_lines({ [2] = 'line 2 changed' }))
     move_to_hunk(bufnr, 1)
+    local index_tree = git_text(repo_root, { 'write-tree' })
 
     assert.is_false(actions.put_hunk(bufnr))
+    assert.are.equal(index_tree, git_text(repo_root, { 'write-tree' }))
 
     local cached = git_text(
       repo_root,
@@ -662,6 +664,28 @@ describe('diffs.actions', function()
     )
     assert.is_true(cached:find('+line 2 other', 1, true) ~= nil)
     assert.is_nil(cached:find('+line 2 changed', 1, true))
+    assert.is_true(
+      notifications[#notifications].message:find('patch does not apply', 1, true) ~= nil
+    )
+  end)
+
+  it('leaves the index untouched when a selected replacement is stale', function()
+    local notifications = capture_notifications()
+    local repo_root = create_repo()
+    local changed = file_lines({ [2] = 'line 2 changed', [5] = 'line 5 changed' })
+    write_repo_file(repo_root, changed)
+    local bufnr = create_diff_buffer(repo_root, diffspec.index_to_worktree('file.txt'))
+    local first = find_hunk_line(bufnr, 'delete', '-line 2')
+    local last = find_hunk_line(bufnr, 'add', '+line 2 changed')
+
+    write_repo_file(repo_root, file_lines({ [2] = 'line 2 other' }))
+    git_cmd(repo_root, { 'add', 'file.txt' })
+    write_repo_file(repo_root, changed)
+    local index_tree = git_text(repo_root, { 'write-tree' })
+
+    assert.is_false(actions.put_range(bufnr, first.lnum, last.lnum))
+    assert.are.equal(index_tree, git_text(repo_root, { 'write-tree' }))
+    assert.are.same(changed, vim.fn.readfile(repo_root .. '/file.txt'))
     assert.is_true(
       notifications[#notifications].message:find('patch does not apply', 1, true) ~= nil
     )

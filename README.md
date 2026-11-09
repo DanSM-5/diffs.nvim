@@ -5,7 +5,7 @@
 Enhance Neovim's built-in diff mode (and much more!) with language-aware syntax
 highlighting driven by treesitter.
 
-<img width="1920" height="1200" alt="image" src="https://github.com/user-attachments/assets/457730f9-d512-408a-81bf-4492d2848b7e" />
+<img width="1719" height="1040" alt="image" src="https://github.com/user-attachments/assets/c26cd9d4-b8f7-4386-aa47-6e7cf2fef9cb" />
 
 ## Features
 
@@ -25,7 +25,7 @@ highlighting driven by treesitter.
 
 ## Requirements
 
-- Neovim 0.9.0+
+- Neovim 0.12.0+
 - Optional: the Treesitter `diff` parser for the best experience
 
 ## Installation
@@ -53,12 +53,7 @@ Yes. Enable integrations in your config:
 
 ```lua
 vim.g.diffs = {
-  integrations = {
-    fugitive = true,
-    neogit = true,
-    neojj = true,
-    gitsigns = true,
-  }
+  integrations = { 'fugitive', 'neogit', 'neojj', 'gitsigns' },
 }
 ```
 
@@ -79,9 +74,8 @@ own command, e.g. `:command! Review Diff review ++nountracked`.
 ## Known Limitations
 
 - **Incomplete syntax context**: Treesitter parses each diff hunk in isolation.
-  Context lines within the hunk provide syntactic context for the parser. With
-  or without context, hunks that start or end mid-expression may produce imperfect
-  highlights due to treesitter error recovery.
+  Hunks that start or end mid-expression may produce imperfect highlights due to
+  treesitter error recovery.
 
 - **Syntax "flashing"**: `diffs.nvim` hooks into the `FileType fugitive` event
   triggered by `vim-fugitive`, at which point the buffer is preliminarily
@@ -98,7 +92,8 @@ own command, e.g. `:command! Review Diff review ++nountracked`.
   redraw cycle due to Neovim's restriction on buffer mutations. Vim syntax
   highlights for cold hunks may appear one frame later. Warm hunks can reuse
   cached vim syntax spans, and stale deferred renders are ignored after buffer
-  changes.
+  changes. The plugin reparses hunks after buffer edits and redraws visible
+  highlights.
 
 - **Conflicting diff plugins**: `diffs.nvim` may not interact well with other
   plugins that modify diff highlighting. Known plugins that may conflict:

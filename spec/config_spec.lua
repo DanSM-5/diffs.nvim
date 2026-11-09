@@ -12,9 +12,7 @@ describe('diffs.config', function()
     end)
 
     it('accepts empty config', function()
-      assert.has_no.errors(function()
-        config.new({})
-      end)
+      assert.are.same({}, config.new({}).integrations)
     end)
 
     it('accepts full config', function()
@@ -29,20 +27,9 @@ describe('diffs.config', function()
             background = true,
             blend_alpha = 0.4,
             warn_max_lines = false,
-            context = {
-              enabled = false,
-              lines = 10,
-            },
-            treesitter = {
-              enabled = true,
-              max_lines = 1000,
-            },
-            vim = {
-              enabled = false,
-              max_lines = 200,
-            },
+            treesitter = { max_lines = 1000 },
+            vim = false,
             intra = {
-              enabled = true,
               algorithm = 'vscode',
               max_lines = 250,
             },
@@ -56,13 +43,6 @@ describe('diffs.config', function()
             telescope = true,
           },
           conflict = {
-            enabled = true,
-            disable_diagnostics = false,
-            show_virtual_text = true,
-            format_virtual_text = function()
-              return nil
-            end,
-            show_actions = true,
             keymaps = {
               ours = 'co',
               theirs = 'ct',
@@ -88,7 +68,21 @@ describe('diffs.config', function()
 
       assert.is_false(opts.view.prefix)
       assert.is_false(opts.highlights.background)
-      assert.is_true(opts.highlights.treesitter.enabled)
+      assert.is_table(opts.highlights.treesitter)
+    end)
+
+    it('accepts boolean and table highlight settings', function()
+      for _, key in ipairs({ 'vim', 'intra' }) do
+        local defaults = config.new().highlights[key]
+        for _, value in ipairs({ true, {} }) do
+          assert.are.same(defaults, config.new({ highlights = { [key] = value } }).highlights[key])
+        end
+        assert.is_false(config.new({ highlights = { [key] = false } }).highlights[key])
+        assert.are.same(
+          vim.tbl_extend('force', defaults, { max_lines = 1000 }),
+          config.new({ highlights = { [key] = { max_lines = 1000 } } }).highlights[key]
+        )
+      end
     end)
 
     it('defaults view.prefix to true', function()
@@ -97,189 +91,28 @@ describe('diffs.config', function()
       assert.is_nil(opts.hide_prefix)
     end)
 
-    it('defaults view glyphs', function()
-      local opts = config.new()
-      assert.are.equal('▏', opts.view.change_bar)
-      assert.are.equal('│', opts.view.rail_separator)
-    end)
-
-    it('defaults view.default_layout to unified', function()
-      local opts = config.new()
-      assert.are.equal('unified', opts.view.default_layout)
-    end)
-
-    it('accepts supported default layouts', function()
-      for _, layout in ipairs({ 'unified', 'stacked', 'split' }) do
-        local opts = config.new({ view = { default_layout = layout } })
-        assert.are.equal(layout, opts.view.default_layout)
+    it('accepts boolean and table conflict settings', function()
+      local defaults = config.new().conflict
+      for _, value in ipairs({ true, {} }) do
+        assert.are.same(defaults, config.new({ conflict = value }).conflict)
       end
+      assert.is_false(config.new({ conflict = false }).conflict)
+      assert.are.same(
+        vim.tbl_extend('force', defaults, { keymaps = { ours = 'co' } }),
+        config.new({ conflict = { keymaps = { ours = 'co' } } }).conflict
+      )
     end)
 
-    it('rejects unsupported default layouts', function()
-      local ok, err = pcall(config.new, { view = { default_layout = 'tiled' } })
-      assert.is_false(ok)
-      assert.matches('view.default_layout', err, 1, true)
-      assert.matches("'unified', 'stacked', or 'split'", err, 1, true)
-    end)
-
-    it('accepts custom view glyphs', function()
-      local opts = config.new({
-        view = {
-          change_bar = '┃',
-          rail_separator = '|',
-        },
-      })
-      assert.are.equal('┃', opts.view.change_bar)
-      assert.are.equal('|', opts.view.rail_separator)
-    end)
-
-    it('validates custom view glyphs', function()
-      local ok, err = pcall(config.new, { view = { change_bar = false } })
-      assert.is_false(ok)
-      assert.matches('view.change_bar', err, 1, true)
-      assert.matches('string', err, 1, true)
-
-      ok, err = pcall(config.new, { view = { rail_separator = false } })
-      assert.is_false(ok)
-      assert.matches('view.rail_separator', err, 1, true)
-      assert.matches('string', err, 1, true)
-    end)
-
-    it('defaults supported config without removed fields', function()
-      local opts = config.new()
-
-      assert.is_true(opts.view.prefix)
-      assert.is_nil(opts.hide_prefix)
-      assert.is_nil(opts.highlights.gutter)
-      assert.is_nil(opts.highlights.priorities)
-      assert.is_nil(opts.conflict.priority)
-    end)
-
-    it('keeps supported highlights config without removed priorities', function()
-      local opts = config.new({ highlights = { background = false, blend_alpha = 0.4 } })
-
-      assert.is_false(opts.highlights.background)
-      assert.are.equal(0.4, opts.highlights.blend_alpha)
-      assert.is_nil(opts.highlights.priorities)
-    end)
-
-    it('keeps supported conflict config without removed priority', function()
-      local opts = config.new({ conflict = { show_virtual_text = false } })
-
-      assert.is_false(opts.conflict.show_virtual_text)
-      assert.is_nil(opts.conflict.priority)
-    end)
-
-    it('rejects removed config keys', function()
-      local cases = {
-        {
-          input = { hide_prefix = true },
-          message = 'diffs: hide_prefix has been removed; use view.prefix',
-        },
-        {
-          input = { highlights = { gutter = false } },
-          message = 'diffs: highlights.gutter has been removed',
-        },
-        {
-          input = { highlights = { priorities = { syntax = 250 } } },
-          message = 'diffs: highlights.priorities has been removed',
-        },
-        {
-          input = { conflict = { priority = 250 } },
-          message = 'diffs: conflict.priority has been removed',
-        },
-      }
-
-      for _, case in ipairs(cases) do
-        local ok, err = pcall(config.new, case.input)
-        assert.is_false(ok)
-        assert.matches(case.message, err, 1, true)
-      end
-    end)
-
-    it('keeps boolean integration toggles as the supported enable path', function()
+    it('accepts integration lists and boolean maps', function()
       for _, key in ipairs(integration_keys) do
-        local opts = config.new({ integrations = { [key] = true } })
-        assert.is_true(opts.integrations[key])
+        for _, integrations in ipairs({ { key }, { [key] = true }, { [key] = false } }) do
+          local input = vim.deepcopy(integrations)
+          local opts = config.new({ integrations = integrations })
+          assert.are.equal(integrations[key] ~= false, opts.integrations[key])
+          assert.is_nil(opts.integrations[1])
+          assert.are.same(input, integrations)
+        end
       end
-    end)
-
-    it('rejects removed integration table config', function()
-      for _, key in ipairs(integration_keys) do
-        local ok, err = pcall(config.new, { integrations = { [key] = {} } })
-        assert.is_false(ok)
-        assert.matches('integrations.' .. key, err, 1, true)
-        assert.matches('boolean', err, 1, true)
-      end
-    end)
-
-    it('rejects invalid integration value types', function()
-      for _, key in ipairs(integration_keys) do
-        local ok, err = pcall(config.new, { integrations = { [key] = 'yes' } })
-        assert.is_false(ok)
-        assert.matches('integrations.' .. key, err, 1, true)
-        assert.matches('boolean', err, 1, true)
-      end
-    end)
-
-    it('validates numeric highlight limits', function()
-      local cases = {
-        {
-          input = { highlights = { context = { lines = -1 } } },
-          message = 'diffs: highlights.context.lines must be >= 0',
-        },
-        {
-          input = { highlights = { treesitter = { max_lines = 0 } } },
-          message = 'diffs: highlights.treesitter.max_lines must be >= 1',
-        },
-        {
-          input = { highlights = { vim = { max_lines = 0 } } },
-          message = 'diffs: highlights.vim.max_lines must be >= 1',
-        },
-        {
-          input = { highlights = { intra = { max_lines = 0 } } },
-          message = 'diffs: highlights.intra.max_lines must be >= 1',
-        },
-        {
-          input = { highlights = { blend_alpha = 2 } },
-          message = 'diffs: highlights.blend_alpha must be >= 0 and <= 1',
-        },
-      }
-
-      for _, case in ipairs(cases) do
-        local ok, err = pcall(config.new, case.input)
-        assert.is_false(ok)
-        assert.matches(case.message, err, 1, true)
-      end
-    end)
-
-    it('validates intra diff algorithm names', function()
-      local ok, err = pcall(config.new, {
-        highlights = {
-          intra = {
-            algorithm = 'other',
-          },
-        },
-      })
-
-      assert.is_false(ok)
-      assert.matches('highlights.intra.algorithm', err, 1, true)
-      assert.matches('default', err, 1, true)
-      assert.matches('vscode', err, 1, true)
-    end)
-
-    it('validates conflict keymap values', function()
-      local ok, err = pcall(config.new, {
-        conflict = {
-          keymaps = {
-            ours = true,
-          },
-        },
-      })
-
-      assert.is_false(ok)
-      assert.matches('conflict.keymaps.ours', err, 1, true)
-      assert.matches('string or false', err, 1, true)
     end)
   end)
 
@@ -291,23 +124,15 @@ describe('diffs.config', function()
       assert.are.same({ 'git', 'gitcommit' }, fts)
     end)
 
-    it('includes fugitive when integrations.fugitive = true', function()
-      local fts = compute({ integrations = { fugitive = true } })
-      assert.is_true(vim.tbl_contains(fts, 'fugitive'))
-    end)
-
-    it('excludes fugitive when integrations.fugitive is a table', function()
-      local fts = compute({ integrations = { fugitive = {} } })
-      assert.is_false(vim.tbl_contains(fts, 'fugitive'))
+    it('includes fugitive from integration lists and boolean maps', function()
+      for _, integrations in ipairs({ { 'fugitive' }, { fugitive = true } }) do
+        local fts = compute({ integrations = integrations })
+        assert.is_true(vim.tbl_contains(fts, 'fugitive'))
+      end
     end)
 
     it('excludes fugitive when integrations.fugitive = false', function()
       local fts = compute({ integrations = { fugitive = false } })
-      assert.is_false(vim.tbl_contains(fts, 'fugitive'))
-    end)
-
-    it('excludes fugitive when integrations.fugitive is nil', function()
-      local fts = compute({ integrations = {} })
       assert.is_false(vim.tbl_contains(fts, 'fugitive'))
     end)
 
@@ -318,18 +143,8 @@ describe('diffs.config', function()
       assert.is_true(vim.tbl_contains(fts, 'NeogitDiffView'))
     end)
 
-    it('excludes neogit filetypes when integrations.neogit is a table', function()
-      local fts = compute({ integrations = { neogit = {} } })
-      assert.is_false(vim.tbl_contains(fts, 'NeogitStatus'))
-    end)
-
     it('excludes neogit when integrations.neogit = false', function()
       local fts = compute({ integrations = { neogit = false } })
-      assert.is_false(vim.tbl_contains(fts, 'NeogitStatus'))
-    end)
-
-    it('excludes neogit when integrations.neogit is nil', function()
-      local fts = compute({ integrations = {} })
       assert.is_false(vim.tbl_contains(fts, 'NeogitStatus'))
     end)
 

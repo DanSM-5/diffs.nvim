@@ -1,5 +1,5 @@
 ---@class diffs
----@field attach fun(bufnr?: integer)
+---@field attach fun(bufnr?: integer, options?: diffs.AttachOptions)
 ---@field refresh fun(bufnr?: integer)
 local M = {}
 
@@ -17,7 +17,13 @@ local ns = vim.api.nvim_create_namespace('diffs')
 ---@type diffs.Config
 local config = config_mod.new()
 
+---@type table<integer, diffs.Attachment>
+local attached_buffers = {}
+
 local cache = cache_mod.new({
+  get_attachment = function(bufnr)
+    return attached_buffers[bufnr]
+  end,
   ns = ns,
   get_config = function()
     return config
@@ -31,14 +37,8 @@ local hl_retry_pending = false
 ---@diagnostic disable-next-line: missing-fields
 local fast_hl_opts = {} ---@type diffs.HunkOpts
 
----@type table<integer, boolean>
-local attached_buffers = {}
-
----@type table<integer, boolean>
+---@type table<integer, string>
 local diff_windows = {}
-
----@type fun(bufnr: integer): boolean
-M.is_fugitive_buffer = attach_mod.is_fugitive_buffer
 
 local function compute_highlight_groups(is_default)
   local result = highlight_groups.apply(config, is_default)
@@ -64,9 +64,33 @@ local function init()
   end
   log.set_enabled(config.debug)
 
+  if config.highlights.overrides and next(config.highlights.overrides) then
+    log.notify(
+      'highlights.overrides is deprecated. Support ends on November 30, 2026. '
+        .. 'Use vim.api.nvim_set_hl(). See :help diffs.nvim-highlights.',
+      vim.log.levels.WARN
+    )
+  end
+
+  if config.highlights.intra and config.highlights.intra.algorithm == 'vscode' then
+    log.notify(
+      'libvscodediff support will be removed on 30 November 2026. '
+        .. "Remove highlights.intra.algorithm to use Neovim's diff.",
+      vim.log.levels.WARN
+    )
+  end
+
+  if config.conflict and config.conflict.keymaps then
+    log.notify(
+      'conflict.keymaps will be removed on 30 November 2026. '
+        .. 'Use vim.keymap.set(). See :help diffs.nvim-conflict-keymaps.',
+      vim.log.levels.WARN
+    )
+  end
+
   fast_hl_opts = highlight.hunk_opts(config, {
     highlights = {
-      treesitter = { enabled = false },
+      treesitter = false,
     },
     defer_vim_syntax = true,
   })
@@ -112,7 +136,8 @@ function M.configure(user_config)
 end
 
 ---@param bufnr? integer
-function M.attach(bufnr)
+---@param options? diffs.AttachOptions
+function M.attach(bufnr, options)
   init()
   attach_mod.attach({
     cache = cache,
@@ -121,12 +146,19 @@ function M.attach(bufnr)
       return config
     end,
     refresh = M.refresh,
-  }, bufnr)
+  }, bufnr, options)
+end
+
+---@param bufnr? integer
+function M.detach(bufnr)
+  attach_mod.detach({ cache = cache, attached_buffers = attached_buffers }, bufnr)
 end
 
 ---@param bufnr? integer
 function M.refresh(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  if not bufnr or bufnr == 0 then
+    bufnr = vim.api.nvim_get_current_buf()
+  end
   cache:invalidate(bufnr)
 end
 
@@ -154,28 +186,10 @@ end
 ---@return boolean
 function M.get_fugitive_config()
   init()
-  return config.integrations.fugitive
+  return config.integrations.fugitive == true
 end
 
----@return boolean
-function M.get_neojj_config()
-  init()
-  return config.integrations.neojj
-end
-
----@return boolean
-function M.get_committia_config()
-  init()
-  return config.integrations.committia
-end
-
----@return boolean
-function M.get_telescope_config()
-  init()
-  return config.integrations.telescope
-end
-
----@return diffs.ConflictConfig
+---@return diffs.ConflictConfig|false
 function M.get_conflict_config()
   init()
   return config.conflict
@@ -208,13 +222,11 @@ M._test = {
   invalidate_cache = function(bufnr)
     cache:invalidate(bufnr)
   end,
-  hunks_eq = cache_mod.hunks_eq,
   process_pending_clear = function(bufnr)
     cache:process_pending_clear(bufnr)
   end,
   clear_ns_by_start = cache_mod.clear_ns_by_start,
   ft_retry_pending = cache.ft_retry_pending,
-  compute_hunk_context = cache_mod.compute_hunk_context,
   compute_highlight_groups = compute_highlight_groups,
   get_hl_retry_pending = function()
     return hl_retry_pending
